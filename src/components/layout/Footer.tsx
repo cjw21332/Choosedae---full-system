@@ -1,146 +1,38 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { Facebook, Instagram, Twitter } from 'lucide-react';
+import Logo from './Logo';
 
-const Footer: React.FC = () => {
-  return (
-    <footer className="bg-white border-t">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-          {/* Logo and tagline */}
-          <div className="col-span-1 md:col-span-1">
-            <Link to="/" className="flex flex-col items-center md:items-start">
-              <img 
-                src="/src/uploads/logo/logo_without_bg.png"
-                alt="Choosedae"
-                className="h-12 w-auto mb-2"
-              />
-              <span className="text-xl font-semibold bg-gradient-to-r from-pastelBlue to-pastelPink bg-clip-text text-transparent">
-                Choosedae
-              </span>
-            </Link>
-            <p className="mt-2 text-sm text-gray-500 text-center md:text-left">
-              Choose Your Sundae, Your Way.
-            </p>
-            <div className="mt-4 flex space-x-4 justify-center md:justify-start">
-              <a
-                href="#"
-                className="text-gray-400 hover:text-pastelBlue transition-colors"
-                aria-label="Facebook"
-              >
-                <Facebook className="h-5 w-5" />
-              </a>
-              <a
-                href="#"
-                className="text-gray-400 hover:text-pastelBlue transition-colors"
-                aria-label="Instagram"
-              >
-                <Instagram className="h-5 w-5" />
-              </a>
-              <a
-                href="#"
-                className="text-gray-400 hover:text-pastelBlue transition-colors"
-                aria-label="Twitter"
-              >
-                <Twitter className="h-5 w-5" />
-              </a>
-            </div>
-          </div>
-
-          {/* Links section */}
-          <div className="col-span-1">
-            <h3 className="text-sm font-semibold text-gray-900 tracking-wider uppercase">
-              Menu
-            </h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <Link to="/menu" className="text-gray-500 hover:text-pastelBlue">
-                  Ice Cream
-                </Link>
-              </li>
-              <li>
-                <Link to="/menu" className="text-gray-500 hover:text-pastelBlue">
-                  Sundaes
-                </Link>
-              </li>
-              <li>
-                <Link to="/menu" className="text-gray-500 hover:text-pastelBlue">
-                  Specials
-                </Link>
-              </li>
-              <li>
-                <Link to="/customize" className="text-gray-500 hover:text-pastelBlue">
-                  Custom Sundaes
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div className="col-span-1">
-            <h3 className="text-sm font-semibold text-gray-900 tracking-wider uppercase">
-              Company
-            </h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <Link to="/about" className="text-gray-500 hover:text-pastelBlue">
-                  About Us
-                </Link>
-              </li>
-              <li>
-                <Link to="/contact" className="text-gray-500 hover:text-pastelBlue">
-                  Contact
-                </Link>
-              </li>
-              <li>
-                <Link to="/careers" className="text-gray-500 hover:text-pastelBlue">
-                  Careers
-                </Link>
-              </li>
-              <li>
-                <Link to="/privacy" className="text-gray-500 hover:text-pastelBlue">
-                  Privacy Policy
-                </Link>
-              </li>
-            </ul>
-          </div>
-
-          <div className="col-span-1">
-            <h3 className="text-sm font-semibold text-gray-900 tracking-wider uppercase">
-              Customer Service
-            </h3>
-            <ul className="mt-4 space-y-2">
-              <li>
-                <Link to="/faq" className="text-gray-500 hover:text-pastelBlue">
-                  FAQ
-                </Link>
-              </li>
-              <li>
-                <Link to="/shipping" className="text-gray-500 hover:text-pastelBlue">
-                  Shipping Information
-                </Link>
-              </li>
-              <li>
-                <Link to="/returns" className="text-gray-500 hover:text-pastelBlue">
-                  Returns & Refunds
-                </Link>
-              </li>
-              <li>
-                <Link to="/terms" className="text-gray-500 hover:text-pastelBlue">
-                  Terms & Conditions
-                </Link>
-              </li>
-            </ul>
-          </div>
-        </div>
-
-        <div className="mt-8 border-t border-gray-200 pt-8">
-          <p className="text-sm text-gray-400 text-center">
-            &copy; {new Date().getFullYear()} Choosedae. All rights reserved.
-          </p>
-        </div>
+const Footer: React.FC = () => (
+  <footer className="mt-auto border-t border-line bg-cream-deep/60">
+    <div className="mx-auto grid max-w-6xl gap-10 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_1fr_1fr]">
+      <div>
+        <Logo />
+        <p className="mt-3 max-w-xs text-sm leading-relaxed text-ink-soft">
+          Soft-serve sundaes, floats and snacks, made to order at our Cadena de Amor branch in Quezon City.
+        </p>
       </div>
-    </footer>
-  );
-};
+      <div>
+        <p className="eyebrow mb-3">Order</p>
+        <ul className="space-y-2 text-[15px]">
+          <li><Link to="/menu" className="text-ink-soft hover:text-ink">Full menu</Link></li>
+          <li><Link to="/dashboard/customize" className="text-ink-soft hover:text-ink">Build a sundae</Link></li>
+          <li><Link to="/dashboard/orders" className="text-ink-soft hover:text-ink">Track an order</Link></li>
+        </ul>
+      </div>
+      <div>
+        <p className="eyebrow mb-3">Visit</p>
+        <ul className="space-y-2 text-[15px] text-ink-soft">
+          <li>Cadena de Amor, Quezon City</li>
+          <li>Pickup or delivery</li>
+          <li><Link to="/about" className="hover:text-ink">Our story</Link></li>
+          <li><Link to="/dashboard/contact" className="hover:text-ink">Contact us</Link></li>
+        </ul>
+      </div>
+    </div>
+    <div className="border-t border-line">
+      <p className="mx-auto max-w-6xl px-4 py-5 text-[13px] text-ink-muted sm:px-6">© {new Date().getFullYear()} Choosedae. Choose your sundae, your way.</p>
+    </div>
+  </footer>
+);
 
 export default Footer;

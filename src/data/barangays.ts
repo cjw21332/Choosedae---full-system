@@ -1,0 +1,26 @@
+// Barangays of Quezon City, used for delivery addresses.
+export const QC_BARANGAYS = [
+  "Alicia", "Amihan", "Apolonio Samson", "Aurora", "Baesa", "Bagbag", "Bagong Lipunan ng Crame",
+  "Bagong Pag-asa", "Bagong Silangan", "Bagumbayan", "Bahay Toro", "Balingasa", "Balong Bato",
+  "Batasan Hills", "Bayanihan", "Blue Ridge A", "Blue Ridge B", "Botocan", "Bungad", "Camp Aguinaldo",
+  "Capri", "Central", "Claro", "Commonwealth", "Culiat", "Damar", "Damayan", "Damayang Lagi",
+  "Del Monte", "Dioquino Zobel", "Don Manuel", "Doña Imelda", "Doña Josefa", "East Kamias",
+  "East Triangle", "Escopa I", "Escopa II", "Escopa III", "Escopa IV", "Fairview", "Greater Lagro",
+  "Gulod", "Holy Spirit", "Horseshoe", "Immaculate Concepcion", "Kaligayahan", "Kalusugan",
+  "Kamuning", "Katipunan", "Kaunlaran", "Kristong Hari", "Krus na Ligas", "Laging Handa",
+  "Libis", "Lourdes", "Loyola Heights", "Maharlika", "Malaya", "Mangga", "Manresa", "Mariana",
+  "Mariblo", "Marilag", "Masagana", "Masambong", "Matandang Balara", "Milagrosa", "N. S. Amoranto",
+  "Nagkaisang Nayon", "Nayong Kanluran", "New Era", "North Fairview", "Novaliches Proper",
+  "Obrero", "Old Capitol Site", "Paang Bundok", "Pag-ibig sa Nayon", "Paligsahan", "Paltok",
+  "Pansol", "Paraiso", "Pasong Putik Proper", "Pasong Tamo", "Phil-Am", "Pinagkaisahan",
+  "Project 6", "Quirino 2-A", "Quirino 2-B", "Quirino 2-C", "Quirino 3-A", "Ramon Magsaysay",
+  "Roxas", "Sacred Heart", "Saint Ignatius", "Saint Peter", "Salvacion", "San Agustin",
+  "San Antonio", "San Bartolome", "San Isidro", "San Isidro Labrador", "San Jose", "San Martin de Porres",
+  "San Roque", "San Vicente", "Sangandaan", "Santa Cruz", "Santa Lucia", "Santa Monica",
+  "Santa Teresita", "Santo Cristo", "Santo Domingo", "Santo Niño", "Santol", "Sauyo",
+  "Sienna", "Sikatuna Village", "Silangan", "Socorro", "South Triangle", "Tagumpay",
+  "Talayan", "Talipapa", "Tandang Sora", "Tatalon", "Teachers Village East",
+  "Teachers Village West", "U.P. Campus", "U.P. Village", "Ugong Norte", "Unang Sigaw",
+  "Valencia", "Vasra", "Veterans Village", "Villa Maria Clara", "West Kamias", "West Triangle",
+  "White Plains"
+];

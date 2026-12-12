@@ -1,383 +1,121 @@
-import axios from 'axios';
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { toast } from 'react-toastify';
 
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
-const MAX_RETRIES = 3;
-const RETRY_DELAY = 1000;
+export const API_URL: string = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+// Uploaded images are served from the backend origin (/uploads/...), not under /api.
+const ASSET_ORIGIN = API_URL.replace(/\/api\/?$/, '');
+const MAX_GET_RETRIES = 2;
 
 const api = axios.create({
   baseURL: API_URL,
-  headers: {
-    'Content-Type': 'application/json',
-  },
+  headers: { 'Content-Type': 'application/json' },
   timeout: 15000,
 });
 
-// Retry failed requests
-const retryRequest = async (error: any, retryCount = 0) => {
-  const { config } = error;
-  
-  if (!config || retryCount >= MAX_RETRIES) {
-    return Promise.reject(error);
-  }
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem('token');
+  if (token) config.headers.Authorization = `Bearer ${token}`;
+  if (config.data instanceof FormData) delete config.headers['Content-Type'];
+  return config;
+});
 
-  // Wait before retrying
-  await new Promise(resolve => setTimeout(resolve, RETRY_DELAY * (retryCount + 1)));
-  
-  return api({
-    ...config,
-    headers: {
-      ...config.headers,
-      'Retry-Count': retryCount + 1,
-    },
-  }).catch(err => retryRequest(err, retryCount + 1));
-};
+type RetryConfig = InternalAxiosRequestConfig & { _retries?: number };
 
-// Add a request interceptor to handle different content types
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    
-    // Don't set Content-Type for FormData
-    if (config.data instanceof FormData) {
-      delete config.headers['Content-Type'];
-    }
-    
-    return config;
-  },
-  (error) => {
-    console.error('Request error:', error);
-    return Promise.reject(error);
-  }
-);
-
-// Add a response interceptor to handle errors
 api.interceptors.response.use(
   (response) => response,
-  async (error) => {
-    // Handle network errors
-    if (!error.response) {
-      console.error('Network error:', error);
-      
-      // Attempt to retry the request
-      try {
-        return await retryRequest(error);
-      } catch (retryError) {
-        return Promise.reject(new Error('Network error - please check your connection'));
-      }
+  async (error: AxiosError<{ message?: string; error?: string }>) => {
+    const config = error.config as RetryConfig | undefined;
+    const status = error.response?.status;
+
+    // Retry only idempotent reads; retrying a POST could place an order twice.
+    const retriable = !error.response || (status !== undefined && status >= 502);
+    if (config && config.method === 'get' && retriable && (config._retries ?? 0) < MAX_GET_RETRIES) {
+      config._retries = (config._retries ?? 0) + 1;
+      await new Promise((r) => setTimeout(r, 600 * config._retries!));
+      return api(config);
     }
 
-    // Handle 401 Unauthorized
-    if (error.response?.status === 401) {
+    // Auth calls handle their own 401s (failed login, stale token on a public page); other calls go to login.
+    const isAuthCall = config?.url?.startsWith('/auth/');
+    if (status === 401 && !isAuthCall) {
       localStorage.removeItem('token');
-      window.location.href = '/login';
-      return Promise.reject(new Error('Session expired - please login again'));
+      if (!window.location.pathname.startsWith('/login')) window.location.href = '/login';
+      return Promise.reject(new Error('Your session has expired. Please log in again.'));
     }
 
-    // Handle 500 Internal Server Error
-    if (error.response?.status === 500) {
-      console.error('Server error:', error.response.data);
-      
-      // Attempt to retry server errors
-      try {
-        return await retryRequest(error);
-      } catch (retryError) {
-        return Promise.reject(new Error('Server error - please try again later'));
-      }
-    }
-
-    // Handle other errors
-    const errorMessage = error.response?.data?.message || error.message || 'An error occurred';
-    console.error('API error:', errorMessage);
-    return Promise.reject(new Error(errorMessage));
+    const message =
+      error.response?.data?.message ||
+      error.response?.data?.error ||
+      (!error.response ? 'Cannot reach the server. Check that the backend is running.' : 'Something went wrong. Please try again.');
+    return Promise.reject(new Error(message));
   }
 );
 
-// Health check function
-export const checkApiHealth = async () => {
-  try {
-    await api.get('/health');
-    return true;
-  } catch (error) {
-    console.error('API health check failed:', error);
-    return false;
-  }
-};
+export const getErrorMessage = (err: unknown, fallback = 'Something went wrong') =>
+  err instanceof Error && err.message ? err.message : fallback;
 
-// Retry wrapper for API calls
-export const withRetry = async (apiCall: () => Promise<any>, maxRetries = MAX_RETRIES) => {
-  let lastError;
-  
-  for (let i = 0; i < maxRetries; i++) {
-    try {
-      return await apiCall();
-    } catch (error) {
-      console.error(`Attempt ${i + 1} failed:`, error);
-      lastError = error;
-      
-      if (i < maxRetries - 1) {
-        await new Promise(resolve => setTimeout(resolve, RETRY_DELAY * (i + 1)));
-      }
-    }
-  }
-  
-  throw lastError;
-};
-
-// Profile
-export const getProfile = async () => {
-  return withRetry(async () => {
-    const response = await api.get('/auth/user');
-    return response.data;
-  });
-};
-
-export const updateProfile = async (userData: {
-  firstName?: string;
-  lastName?: string;
-  phone?: string;
-  address?: {
-    street: string;
-    city: string;
-    province: string;
-    zipCode: string;
-  };
-  deliveryPreference?: 'delivery' | 'pickup';
-  birthday?: string;
-}) => {
-  return withRetry(async () => {
-    const response = await api.put('/auth/user', userData);
-    return response.data;
-  });
-};
-
-export const changePassword = async (passwords: {
-  currentPassword: string;
-  newPassword: string;
-}) => {
-  return withRetry(async () => {
-    const response = await api.post('/auth/change-password', passwords);
-    return response.data;
-  });
-};
-
-// Products
-export const getProducts = async (filters?: {
-  category?: string;
-  search?: string;
-  priceRange?: [number, number];
-}) => {
-  return withRetry(async () => {
-    const params = new URLSearchParams();
-    if (filters?.category) params.append('category', filters.category);
-    if (filters?.search) params.append('search', filters.search);
-    if (filters?.priceRange) {
-      params.append('minPrice', filters.priceRange[0].toString());
-      params.append('maxPrice', filters.priceRange[1].toString());
-    }
-    
-    const response = await api.get(`/products?${params.toString()}`);
-    return response.data;
-  });
-};
-
-export const getFeaturedProducts = async () => {
-  return withRetry(async () => {
-    const response = await api.get('/products/featured');
-    return response.data;
-  });
-};
-
-export const addProduct = async (formData: FormData) => {
-  return withRetry(async () => {
-    const response = await api.post('/products', formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return response.data;
-  });
-};
-
-export const updateProduct = async (id: string, formData: FormData) => {
-  return withRetry(async () => {
-    const response = await api.put(`/products/${id}`, formData, {
-      headers: {
-        'Content-Type': 'multipart/form-data',
-      },
-    });
-    return response.data;
-  });
-};
-
-export const deleteProduct = async (id: string) => {
-  return withRetry(async () => {
-    const response = await api.delete(`/products/${id}`);
-    return response.data;
-  });
-};
-
-// Cart
-export const getCart = async () => {
-  return withRetry(async () => {
-    const token = localStorage.getItem('token');
-    if (!token) {
-      throw new Error('No authentication token found');
-    }
-
-    const response = await api.get('/cart', {
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
-    });
-    return response.data;
-  });
-};
-
-export const addToCart = async (productId: string, quantity: number) => {
-  return withRetry(async () => {
-    const response = await api.post('/cart/add', { productId, quantity });
-    return response.data;
-  });
-};
-
-export const updateCartItem = async (productId: string, quantity: number) => {
-  return withRetry(async () => {
-    const response = await api.put('/cart/update', { productId, quantity });
-    return response.data;
-  });
-};
-
-export const removeFromCart = async (productId: string) => {
-  return withRetry(async () => {
-    const response = await api.delete(`/cart/remove/${productId}`);
-    return response.data;
-  });
-};
-
-export const clearCart = async () => {
-  return withRetry(async () => {
-    const response = await api.delete('/cart/clear');
-    return response.data;
-  });
-};
-
-// Orders
-export const getOrders = async () => {
-  return withRetry(async () => {
-    const response = await api.get('/orders');
-    return response.data;
-  });
-};
+export const getFeaturedProducts = async () => (await api.get('/products/featured')).data;
 
 export const getOrderById = async (orderId: string) => {
-  return withRetry(async () => {
-    if (!orderId) {
-      throw new Error('Order ID is required');
-    }
-    const response = await api.get(`/orders/${orderId}`);
-    return response.data;
-  });
+  if (!orderId) throw new Error('Order ID is required');
+  return (await api.get(`/orders/${orderId}`)).data;
 };
 
-export const createOrder = async (orderData: {
-  items: Array<{ productId: string; quantity: number }>;
-  shippingAddress: {
-    street: string;
-    barangay: string;
-    city: string;
-    province: string;
-    zipCode: string;
-  };
-  paymentMethod: string;
-  deliveryPreference?: 'delivery' | 'pickup';
-  specialInstructions?: string;
-}) => {
-  return withRetry(async () => {
-    const response = await api.post('/orders', orderData);
-    return response.data;
-  });
+const PLACEHOLDER =
+  'data:image/svg+xml;utf8,' +
+  encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#FDF2F8"/><text x="100" y="118" font-size="64" text-anchor="middle">🍨</text></svg>'
+  );
+
+export const getImageUrl = (imagePath?: string | null): string => {
+  if (!imagePath) return PLACEHOLDER;
+  if (/^(https?:|data:|blob:)/.test(imagePath)) return imagePath;
+  return `${ASSET_ORIGIN}${imagePath.startsWith('/') ? '' : '/'}${imagePath}`;
 };
 
-// Feedback
-export const sendFeedback = async (feedbackData: {
-  subject: string;
-  category: string;
-  message: string;
-}) => {
-  return withRetry(async () => {
-    const response = await api.post('/feedback', feedbackData);
-    return response.data;
-  });
+// Use as <img onError={imageFallback} />: swaps a broken image for the placeholder once.
+export const imageFallback = (e: React.SyntheticEvent<HTMLImageElement>) => {
+  const img = e.currentTarget;
+  if (img.src !== PLACEHOLDER) img.src = PLACEHOLDER;
 };
 
-// Customization
-export const getCustomizationOptions = async () => {
-  return withRetry(async () => {
-    const response = await api.get('/customize/options');
-    return response.data;
-  });
-};
+export const formatPeso = (value: number) =>
+  `₱${(Number(value) || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export const calculateCustomPrice = async (selections: {
-  base: string;
-  flavors: string[];
-  toppings: string[];
-  drizzle: string;
-}) => {
-  return withRetry(async () => {
-    const response = await api.post('/customize/calculate-price', selections);
-    return response.data;
-  });
-};
-
-// Image handling
-export const getImageUrl = (imagePath: string | null | undefined): string => {
-  if (!imagePath) {
-    return '/assets/product-placeholder.png';
-  }
-  return `${API_URL}${imagePath}`;
-};
-
-// Connection status monitoring
+// Connection monitoring: one toast when the API goes away, one when it returns.
 let isOnline = true;
-let connectionCheckInterval: NodeJS.Timeout;
+let intervalId: ReturnType<typeof setInterval> | undefined;
 
 const checkConnection = async () => {
   try {
-    const isHealthy = await checkApiHealth();
-    if (!isHealthy && isOnline) {
-      isOnline = false;
-      toast.error('Lost connection to server. Retrying...');
-    } else if (isHealthy && !isOnline) {
+    await axios.get(`${API_URL}/health`, { timeout: 5000 });
+    if (!isOnline) {
       isOnline = true;
-      toast.success('Connection restored!');
+      toast.success('Connection restored');
     }
-  } catch (error) {
-    console.error('Connection check failed:', error);
+  } catch {
+    if (isOnline) {
+      isOnline = false;
+      toast.error('Lost connection to the server. Retrying…', { toastId: 'offline' });
+    }
   }
 };
 
-// Start connection monitoring
+const handleOffline = () => {
+  isOnline = false;
+  toast.error('You are offline', { toastId: 'offline' });
+};
+
 export const startConnectionMonitoring = (interval = 30000) => {
-  connectionCheckInterval = setInterval(checkConnection, interval);
+  intervalId = setInterval(checkConnection, interval);
   window.addEventListener('online', checkConnection);
-  window.addEventListener('offline', () => {
-    isOnline = false;
-    toast.error('Internet connection lost');
-  });
+  window.addEventListener('offline', handleOffline);
 };
 
-// Stop connection monitoring
 export const stopConnectionMonitoring = () => {
-  if (connectionCheckInterval) {
-    clearInterval(connectionCheckInterval);
-  }
+  if (intervalId) clearInterval(intervalId);
   window.removeEventListener('online', checkConnection);
-  window.removeEventListener('offline', () => {});
+  window.removeEventListener('offline', handleOffline);
 };
 
 export default api;

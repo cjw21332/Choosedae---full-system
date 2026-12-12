@@ -2,7 +2,8 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from bson import ObjectId
 from datetime import datetime, timedelta
-from werkzeug.security import generate_password_hash
+import re
+import secrets
 from mailer import send_otp_email, send_custom_email
 
 user_bp = Blueprint('users', __name__)
@@ -28,10 +29,11 @@ def init_user_routes(users_collection, orders_collection):
             # Build query
             query = {}
             if search:
+                pattern = re.escape(search)
                 query['$or'] = [
-                    {'firstName': {'$regex': search, '$options': 'i'}},
-                    {'lastName': {'$regex': search, '$options': 'i'}},
-                    {'email': {'$regex': search, '$options': 'i'}}
+                    {'firstName': {'$regex': pattern, '$options': 'i'}},
+                    {'lastName': {'$regex': pattern, '$options': 'i'}},
+                    {'email': {'$regex': pattern, '$options': 'i'}}
                 ]
             if role:
                 query['role'] = role
@@ -55,7 +57,8 @@ def init_user_routes(users_collection, orders_collection):
                         'lastName': 1,
                         'email': 1,
                         'role': 1,
-                        'status': 1,
+                        'status': {'$ifNull': ['$status', 'active']},
+                        'phone': 1,
                         'createdAt': 1,
                         'lastLogin': 1,
                         'orderCount': {'$size': '$orders'},
@@ -119,16 +122,18 @@ def init_user_routes(users_collection, orders_collection):
             if not is_admin(current_user_id):
                 return jsonify({"error": "Unauthorized"}), 403
 
-            data = request.get_json()
-            if not data or 'role' not in data:
-                return jsonify({"error": "Role is required"}), 400
+            data = request.get_json(silent=True) or {}
+            if data.get('role') not in ('user', 'admin'):
+                return jsonify({"error": "Role must be 'user' or 'admin'"}), 400
+            if user_id == current_user_id:
+                return jsonify({"error": "You cannot change your own role"}), 400
 
             result = users_collection.update_one(
                 {"_id": ObjectId(user_id)},
                 {"$set": {"role": data['role']}}
             )
 
-            if result.modified_count == 0:
+            if result.matched_count == 0:
                 return jsonify({"error": "User not found"}), 404
 
             return jsonify({"message": "User role updated successfully"}), 200
@@ -144,9 +149,11 @@ def init_user_routes(users_collection, orders_collection):
             if not is_admin(current_user_id):
                 return jsonify({"error": "Unauthorized"}), 403
 
-            data = request.get_json()
+            data = request.get_json(silent=True) or {}
             if not isinstance(data.get('isActive'), bool):
                 return jsonify({"error": "isActive boolean is required"}), 400
+            if user_id == current_user_id:
+                return jsonify({"error": "You cannot suspend your own account"}), 400
 
             status = "active" if data['isActive'] else "suspended"
             
@@ -155,7 +162,7 @@ def init_user_routes(users_collection, orders_collection):
                 {"$set": {"status": status}}
             )
 
-            if result.modified_count == 0:
+            if result.matched_count == 0:
                 return jsonify({"error": "User not found"}), 404
 
             return jsonify({"message": f"User {status} successfully"}), 200
@@ -171,6 +178,8 @@ def init_user_routes(users_collection, orders_collection):
             if not is_admin(current_user_id):
                 return jsonify({"error": "Unauthorized"}), 403
 
+            if user_id == current_user_id:
+                return jsonify({"error": "You cannot delete your own account"}), 400
             result = users_collection.delete_one({"_id": ObjectId(user_id)})
 
             if result.deleted_count == 0:
@@ -194,7 +203,7 @@ def init_user_routes(users_collection, orders_collection):
                 return jsonify({"error": "User not found"}), 404
 
             # Generate and send OTP
-            otp = ''.join(random.choices(string.digits, k=6))
+            otp = f"{secrets.randbelow(10**6):06d}"
             expiry = datetime.utcnow() + timedelta(minutes=5)
 
             users_collection.update_one(
@@ -202,7 +211,8 @@ def init_user_routes(users_collection, orders_collection):
                 {
                     "$set": {
                         "reset_otp": otp,
-                        "reset_otp_expiry": expiry
+                        "reset_otp_expiry": expiry,
+                        "reset_attempts": 0
                     }
                 }
             )
@@ -222,8 +232,8 @@ def init_user_routes(users_collection, orders_collection):
             if not is_admin(current_user_id):
                 return jsonify({"error": "Unauthorized"}), 403
 
-            data = request.get_json()
-            if not data or 'subject' not in data or 'message' not in data:
+            data = request.get_json(silent=True) or {}
+            if not str(data.get('subject', '')).strip() or not str(data.get('message', '')).strip():
                 return jsonify({"error": "Subject and message are required"}), 400
 
             user = users_collection.find_one({"_id": ObjectId(user_id)})

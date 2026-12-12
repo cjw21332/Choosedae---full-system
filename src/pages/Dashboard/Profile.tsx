@@ -1,590 +1,163 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Card, CardContent } from '../../components/ui/Card';
+import React, { useState } from 'react';
+import { toast } from 'react-toastify';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
+import PasswordInput from '../Auth/PasswordInput';
 import { useAuth } from '../../contexts/AuthContext';
-import { User, Settings, MapPin, Key, Eye, EyeOff, Loader } from 'lucide-react';
-import { toast } from 'react-toastify';
 import api from '../../utils/api';
-import SuccessModal from '../../components/ui/SuccessModal';
+import { QC_BARANGAYS } from '../../data/barangays';
 
-interface OTPModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onVerify: (otp: string) => void;
-  email: string;
-}
-
-const OTPModal: React.FC<OTPModalProps> = ({ isOpen, onClose, onVerify, email }) => {
-  const [otp, setOtp] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [timer, setTimer] = useState(300); // 5 minutes
-  const [canResend, setCanResend] = useState(false);
-
-  useEffect(() => {
-    let interval: NodeJS.Timeout;
-    if (isOpen && timer > 0) {
-      interval = setInterval(() => {
-        setTimer((prev) => prev - 1);
-      }, 1000);
-    } else if (timer === 0) {
-      setCanResend(true);
-    }
-    return () => clearInterval(interval);
-  }, [isOpen, timer]);
-
-  const formatTime = (seconds: number) => {
-    const minutes = Math.floor(seconds / 60);
-    const remainingSeconds = seconds % 60;
-    return `${minutes}:${remainingSeconds.toString().padStart(2, '0')}`;
-  };
-
-  const handleResendOTP = async () => {
-    try {
-      await api.post('/auth/forgot-password', { email });
-      setTimer(300);
-      setCanResend(false);
-      toast.success('OTP resent successfully');
-    } catch (error) {
-      toast.error('Failed to resend OTP');
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
-    try {
-      await onVerify(otp);
-    } catch (error) {
-      toast.error('Invalid OTP. Please try again.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  if (!isOpen) return null;
-
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 max-w-md w-full mx-4">
-        <h3 className="text-lg font-semibold mb-4">Enter OTP</h3>
-        <p className="text-gray-600 mb-4">
-          Please enter the OTP sent to your email address. The code will expire in {formatTime(timer)}.
-        </p>
-        <form onSubmit={handleSubmit}>
-          <Input
-            type="text"
-            value={otp}
-            onChange={(e) => setOtp(e.target.value)}
-            placeholder="Enter 6-digit OTP"
-            required
-          />
-          {canResend && (
-            <button
-              type="button"
-              onClick={handleResendOTP}
-              className="text-pastelBlue hover:text-blue-600 text-sm mt-2"
-            >
-              Resend OTP
-            </button>
-          )}
-          <div className="flex justify-end gap-2 mt-4">
-            <Button variant="outline" onClick={onClose} disabled={isLoading}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" disabled={isLoading}>
-              {isLoading ? (
-                <>
-                  <Loader className="w-4 h-4 mr-2 animate-spin" />
-                  Verifying...
-                </>
-              ) : (
-                'Verify OTP'
-              )}
-            </Button>
-          </div>
-        </form>
-      </div>
+const Section: React.FC<{ title: string; note: string; children: React.ReactNode }> = ({ title, note, children }) => (
+  <section className="grid gap-6 border-t border-line py-10 md:grid-cols-[240px_1fr]">
+    <div>
+      <h2 className="text-xl font-semibold">{title}</h2>
+      <p className="mt-1 text-sm text-ink-muted">{note}</p>
     </div>
-  );
-};
+    <div>{children}</div>
+  </section>
+);
 
 const Profile: React.FC = () => {
-  const navigate = useNavigate();
   const { user, updateUser } = useAuth();
-  const [activeTab, setActiveTab] = useState('profile');
-  const [isEditing, setIsEditing] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-  const [showOTPModal, setShowOTPModal] = useState(false);
-  const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [successMessage, setSuccessMessage] = useState('');
-  const [redirectToDashboard, setRedirectToDashboard] = useState(false);
-  const [showPassword, setShowPassword] = useState({
-    current: false,
-    new: false,
-    confirm: false,
-  });
-
-  const [formData, setFormData] = useState({
+  const [details, setDetails] = useState({
     firstName: user?.firstName || '',
     lastName: user?.lastName || '',
-    email: user?.email || '',
     phone: user?.phone || '',
-    street: user?.address?.street || '',
-    city: 'Quezon City',
-    province: 'Metro Manila',
-    zipCode: user?.address?.zipCode || '',
-    currentPassword: '',
-    newPassword: '',
-    confirmPassword: '',
+    birthday: user?.birthday || '',
   });
+  const [address, setAddress] = useState({
+    street: user?.address?.street || '',
+    barangay: user?.address?.barangay || '',
+    zipCode: user?.address?.zipCode || '',
+    deliveryPreference: user?.deliveryPreference || 'delivery',
+  });
+  const [pw, setPw] = useState({ current: '', next: '', confirm: '' });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (user) {
-      setFormData(prev => ({
-        ...prev,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        email: user.email,
-        phone: user.phone || '',
-        street: user.address?.street || '',
-        zipCode: user.address?.zipCode || '',
-      }));
-    }
-  }, [user]);
-
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value } = e.target;
-    setFormData(prev => ({ ...prev, [name]: value }));
-  };
-
-  const handleProfileUpdate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsLoading(true);
+  const save = async (section: string, payload: object, check: () => Record<string, string>) => {
+    const errs = check();
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+    setSaving(section);
     try {
-      const response = await api.put('/auth/user', {
-        firstName: formData.firstName,
-        lastName: formData.lastName,
-        phone: formData.phone,
-      });
-      
-      updateUser(response.data);
-      setSuccessMessage('Profile updated successfully');
-      setShowSuccessModal(true);
-      setIsEditing(false);
-    } catch (error) {
-      toast.error('Failed to update profile');
+      const res = await api.put('/auth/user', payload);
+      updateUser(res.data.user);
+      toast.success('Saved');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save');
     } finally {
-      setIsLoading(false);
+      setSaving(null);
     }
   };
 
-  const handleAddressUpdate = async (e: React.FormEvent) => {
+  const saveDetails = (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
-    try {
-      const response = await api.put('/auth/user', {
-        address: {
-          street: formData.street,
-          city: formData.city,
-          province: formData.province,
-          zipCode: formData.zipCode,
-        },
-      });
-      
-      updateUser(response.data);
-      setSuccessMessage('Address updated successfully');
-      setShowSuccessModal(true);
-    } catch (error) {
-      toast.error('Failed to update address');
-    } finally {
-      setIsLoading(false);
-    }
+    save('details', { ...details, phone: details.phone.replace(/[\s-]/g, ''), birthday: details.birthday || null }, () => {
+      const er: Record<string, string> = {};
+      if (!details.firstName.trim()) er.firstName = 'Required';
+      if (!details.lastName.trim()) er.lastName = 'Required';
+      if (details.phone && !/^(\+63|0)9\d{9}$/.test(details.phone.replace(/[\s-]/g, ''))) er.phone = 'Use a PH mobile number';
+      return er;
+    });
   };
 
-  const handlePasswordUpdate = async (e: React.FormEvent) => {
+  const saveAddress = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.newPassword !== formData.confirmPassword) {
-      toast.error('Passwords do not match');
-      return;
-    }
+    save(
+      'address',
+      {
+        deliveryPreference: address.deliveryPreference,
+        address: { street: address.street.trim(), barangay: address.barangay, zipCode: address.zipCode, city: 'Quezon City', province: 'Metro Manila' },
+      },
+      () => {
+        const er: Record<string, string> = {};
+        if (address.zipCode && !/^\d{4}$/.test(address.zipCode)) er.zipCode = '4 digits';
+        return er;
+      }
+    );
+  };
 
-    setIsLoading(true);
+  const savePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const er: Record<string, string> = {};
+    if (!pw.current) er.current = 'Enter your current password';
+    if (pw.next.length < 8) er.next = 'At least 8 characters';
+    if (pw.next !== pw.confirm) er.confirm = 'Passwords don’t match';
+    setErrors(er);
+    if (Object.keys(er).length) return;
+    setSaving('password');
     try {
-      await api.post('/auth/forgot-password', { email: user?.email });
-      setShowOTPModal(true);
-      toast.success('OTP sent to your email');
-    } catch (error) {
-      toast.error('Failed to send OTP');
+      await api.post('/auth/change-password', { currentPassword: pw.current, newPassword: pw.next });
+      toast.success('Password updated');
+      setPw({ current: '', next: '', confirm: '' });
+    } catch (err) {
+      setErrors({ current: err instanceof Error ? err.message : 'Could not update password' });
     } finally {
-      setIsLoading(false);
+      setSaving(null);
     }
   };
-
-  const handleOTPVerification = async (otp: string) => {
-    try {
-      const verifyResponse = await api.post('/auth/verify-otp', {
-        email: user?.email,
-        otp,
-      });
-
-      await api.post(
-        '/auth/reset-password',
-        { password: formData.newPassword },
-        {
-          headers: { Authorization: `Bearer ${verifyResponse.data.token}` },
-        }
-      );
-
-      setShowOTPModal(false);
-      setFormData(prev => ({
-        ...prev,
-        currentPassword: '',
-        newPassword: '',
-        confirmPassword: '',
-      }));
-      
-      setSuccessMessage('Password updated successfully!');
-      setShowSuccessModal(true);
-      setRedirectToDashboard(true);
-    } catch (error) {
-      toast.error('Failed to verify OTP or update password');
-    }
-  };
-
-  const handleSuccessModalClose = () => {
-    setShowSuccessModal(false);
-    if (redirectToDashboard) {
-      navigate('/dashboard');
-    }
-  };
-
-  const tabs = [
-    { id: 'profile', name: 'Profile', icon: User },
-    { id: 'address', name: 'Address', icon: MapPin },
-    { id: 'password', name: 'Password', icon: Key },
-    { id: 'preferences', name: 'Preferences', icon: Settings },
-  ];
 
   return (
-    <div className="p-6">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-2xl font-bold text-gray-900 mb-8">Profile Settings</h1>
+    <div className="mx-auto max-w-4xl px-4 pb-24 pt-10 sm:px-6">
+      <h1 className="text-4xl font-semibold">Profile</h1>
+      <p className="mt-2 text-ink-soft">{user?.email}</p>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-          {/* Tabs */}
-          <Card className="md:col-span-1">
-            <CardContent className="p-4">
-              <nav className="space-y-1">
-                {tabs.map((tab) => (
-                  <button
-                    key={tab.id}
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`w-full flex items-center px-3 py-2 text-sm font-medium rounded-md ${
-                      activeTab === tab.id
-                        ? 'bg-pastelBlue/10 text-pastelBlue'
-                        : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-                    }`}
-                  >
-                    <tab.icon
-                      className={`mr-3 h-5 w-5 ${
-                        activeTab === tab.id
-                          ? 'text-pastelBlue'
-                          : 'text-gray-400'
-                      }`}
-                    />
-                    {tab.name}
-                  </button>
-                ))}
-              </nav>
-            </CardContent>
-          </Card>
+      <div className="mt-8">
+        <Section title="Your details" note="Used on your orders and receipts.">
+          <form onSubmit={saveDetails} noValidate className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="First name" value={details.firstName} onChange={(e) => setDetails({ ...details, firstName: e.target.value })} error={errors.firstName} />
+              <Input label="Last name" value={details.lastName} onChange={(e) => setDetails({ ...details, lastName: e.target.value })} error={errors.lastName} />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label="Mobile number" type="tel" value={details.phone} onChange={(e) => setDetails({ ...details, phone: e.target.value })} error={errors.phone} placeholder="0917 123 4567" />
+              <Input label="Birthday" type="date" max={new Date().toISOString().slice(0, 10)} value={details.birthday} onChange={(e) => setDetails({ ...details, birthday: e.target.value })} />
+            </div>
+            <Button type="submit" isLoading={saving === 'details'}>Save details</Button>
+          </form>
+        </Section>
 
-          {/* Content */}
-          <div className="md:col-span-3">
-            <Card>
-              <CardContent className="p-6">
-                {activeTab === 'profile' && (
-                  <form onSubmit={handleProfileUpdate} className="space-y-6">
-                    <div className="flex justify-between items-center mb-6">
-                      <h2 className="text-lg font-semibold text-gray-900">
-                        Personal Information
-                      </h2>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setIsEditing(!isEditing)}
-                      >
-                        {isEditing ? 'Cancel' : 'Edit'}
-                      </Button>
-                    </div>
+        <Section title="Delivery" note="Pre-filled at checkout. You can always change it per order.">
+          <form onSubmit={saveAddress} noValidate className="space-y-4">
+            <div className="flex gap-2" role="radiogroup" aria-label="Default order type">
+              {(['delivery', 'pickup'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="radio"
+                  aria-checked={address.deliveryPreference === m}
+                  onClick={() => setAddress({ ...address, deliveryPreference: m })}
+                  className={`rounded-full px-4 py-2 text-sm font-medium ${address.deliveryPreference === m ? 'bg-ink text-cream' : 'border border-line bg-paper text-ink-soft'}`}
+                >
+                  {m === 'delivery' ? 'Delivery' : 'Pickup'}
+                </button>
+              ))}
+            </div>
+            <Input label="House no. and street" value={address.street} onChange={(e) => setAddress({ ...address, street: e.target.value })} />
+            <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
+              <div>
+                <label htmlFor="pf-brgy" className="label">Barangay</label>
+                <select id="pf-brgy" value={address.barangay} onChange={(e) => setAddress({ ...address, barangay: e.target.value })} className="field">
+                  <option value="">Select…</option>
+                  {QC_BARANGAYS.map((b) => <option key={b}>{b}</option>)}
+                </select>
+              </div>
+              <Input label="ZIP" inputMode="numeric" maxLength={4} value={address.zipCode} onChange={(e) => setAddress({ ...address, zipCode: e.target.value.replace(/\D/g, '') })} error={errors.zipCode} />
+            </div>
+            <Button type="submit" isLoading={saving === 'address'}>Save delivery info</Button>
+          </form>
+        </Section>
 
-                    <div className="grid grid-cols-2 gap-4">
-                      <Input
-                        label="First Name"
-                        name="firstName"
-                        value={formData.firstName}
-                        onChange={handleChange}
-                        disabled={!isEditing}
-                      />
-                      <Input
-                        label="Last Name"
-                        name="lastName"
-                        value={formData.lastName}
-                        onChange={handleChange}
-                        disabled={!isEditing}
-                      />
-                    </div>
-
-                    <Input
-                      label="Email"
-                      type="email"
-                      name="email"
-                      value={formData.email}
-                      onChange={handleChange}
-                      disabled
-                    />
-
-                    <Input
-                      label="Phone"
-                      type="tel"
-                      name="phone"
-                      value={formData.phone}
-                      onChange={handleChange}
-                      disabled={!isEditing}
-                    />
-
-                    {isEditing && (
-                      <div className="flex justify-end">
-                        <Button 
-                          type="submit" 
-                          variant="primary"
-                          disabled={isLoading}
-                        >
-                          {isLoading ? (
-                            <>
-                              <Loader className="w-4 h-4 mr-2 animate-spin" />
-                              Saving...
-                            </>
-                          ) : (
-                            'Save Changes'
-                          )}
-                        </Button>
-                      </div>
-                    )}
-                  </form>
-                )}
-
-                {activeTab === 'address' && (
-                  <form onSubmit={handleAddressUpdate} className="space-y-6">
-                    <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                      Address Information
-                    </h2>
-
-                    <Input
-                      label="Street Address"
-                      name="street"
-                      value={formData.street}
-                      onChange={handleChange}
-                    />
-
-                    <div className="grid grid-cols-2 gap-4">
-                      <Input
-                        label="City"
-                        name="city"
-                        value={formData.city}
-                        onChange={handleChange}
-                        disabled
-                      />
-                      <Input
-                        label="Province"
-                        name="province"
-                        value={formData.province}
-                        onChange={handleChange}
-                        disabled
-                      />
-                    </div>
-
-                    <Input
-                      label="ZIP Code"
-                      name="zipCode"
-                      value={formData.zipCode}
-                      onChange={handleChange}
-                    />
-
-                    <div className="flex justify-end">
-                      <Button 
-                        type="submit" 
-                        variant="primary"
-                        disabled={isLoading}
-                      >
-                        {isLoading ? (
-                          <>
-                            <Loader className="w-4 h-4 mr-2 animate-spin" />
-                            Updating...
-                          </>
-                        ) : (
-                          'Update Address'
-                        )}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                {activeTab === 'password' && (
-                  <form onSubmit={handlePasswordUpdate} className="space-y-6">
-                    <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                      Change Password
-                    </h2>
-
-                    <div className="relative">
-                      <Input
-                        label="Current Password"
-                        type={showPassword.current ? 'text' : 'password'}
-                        name="currentPassword"
-                        value={formData.currentPassword}
-                        onChange={handleChange}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(prev => ({ ...prev, current: !prev.current }))}
-                        className="absolute right-2 top-9 text-gray-400 hover:text-gray-600"
-                      >
-                        {showPassword.current ? (
-                          <EyeOff size={20} />
-                        ) : (
-                          <Eye size={20} />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="relative">
-                      <Input
-                        label="New Password"
-                        type={showPassword.new ? 'text' : 'password'}
-                        name="newPassword"
-                        value={formData.newPassword}
-                        onChange={handleChange}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(prev => ({ ...prev, new: !prev.new }))}
-                        className="absolute right-2 top-9 text-gray-400 hover:text-gray-600"
-                      >
-                        {showPassword.new ? (
-                          <EyeOff size={20} />
-                        ) : (
-                          <Eye size={20} />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="relative">
-                      <Input
-                        label="Confirm New Password"
-                        type={showPassword.confirm ? 'text' : 'password'}
-                        name="confirmPassword"
-                        value={formData.confirmPassword}
-                        onChange={handleChange}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(prev => ({ ...prev, confirm: !prev.confirm }))}
-                        className="absolute right-2 top-9 text-gray-400 hover:text-gray-600"
-                      >
-                        {showPassword.confirm ? (
-                          <EyeOff size={20} />
-                        ) : (
-                          <Eye size={20} />
-                        )}
-                      </button>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <Button 
-                        type="submit" 
-                        variant="primary"
-                        disabled={isLoading}
-                      >
-                        {isLoading ? (
-                          <>
-                            <Loader className="w-4 h-4 mr-2 animate-spin" />
-                            Updating...
-                          </>
-                        ) : (
-                          'Update Password'
-                        )}
-                      </Button>
-                    </div>
-                  </form>
-                )}
-
-                {activeTab === 'preferences' && (
-                  <div className="space-y-6">
-                    <h2 className="text-lg font-semibold text-gray-900 mb-6">
-                      Preferences
-                    </h2>
-
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h3 className="font-medium text-gray-900">
-                            Email Notifications
-                          </h3>
-                          <p className="text-sm text-gray-600">
-                            Receive order updates and promotions
-                          </p>
-                        </div>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" className="sr-only peer" />
-                          <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-pastelBlue/50 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-pastelBlue"></div>
-                        </label>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <div>
-                          <h3 className="font-medium text-gray-900">
-                            SMS Notifications
-                          </h3>
-                          <p className="text-sm text-gray-600">
-                            Receive delivery updates via SMS
-                          </p>
-                        </div>
-                        <label className="relative inline-flex items-center cursor-pointer">
-                          <input type="checkbox" className="sr-only peer" />
-                          <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-pastelBlue/50 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-pastelBlue"></div>
-                        </label>
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end">
-                      <Button type="button" variant="primary">
-                        Save Preferences
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </div>
+        <Section title="Password" note="Forgot it? Sign out and use “Forgot your password?”">
+          <form onSubmit={savePassword} noValidate className="max-w-sm space-y-4">
+            <PasswordInput label="Current password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} error={errors.current} />
+            <PasswordInput label="New password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} error={errors.next} />
+            <PasswordInput label="Confirm new password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} error={errors.confirm} />
+            <Button type="submit" isLoading={saving === 'password'}>Update password</Button>
+          </form>
+        </Section>
       </div>
-
-      <OTPModal
-        isOpen={showOTPModal}
-        onClose={() => setShowOTPModal(false)}
-        onVerify={handleOTPVerification}
-        email={formData.email}
-      />
-
-      <SuccessModal
-        isOpen={showSuccessModal}
-        onClose={handleSuccessModalClose}
-        title="Success!"
-        message={successMessage}
-      />
     </div>
   );
 };

@@ -1,350 +1,217 @@
-import React, { useState, useEffect } from 'react';
-import { Card, CardContent } from '../../components/ui/Card';
-import Button from '../../components/ui/Button';
-import { ChevronRight, ChevronLeft, Check, Loader, Eye, ShoppingCart } from 'lucide-react';
-import useCustomizeStore, { CustomizationOption } from '../../stores/customizeStore';
-import useCartStore from '../../stores/cartStore';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Check, Minus, Plus, RotateCcw } from 'lucide-react';
 import { toast } from 'react-toastify';
+import Button from '../../components/ui/Button';
+import useCustomizeStore, { CustomizationOption, CustomizeOptions } from '../../stores/customizeStore';
+import useCartStore, { CustomSundaeSelection } from '../../stores/cartStore';
+import { formatPeso } from '../../utils/api';
 
-interface PreviewModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  selections: {
-    base: CustomizationOption | null;
-    flavors: CustomizationOption[];
-    toppings: CustomizationOption[];
-    drizzle: CustomizationOption | null;
-  };
-  total: number;
-}
+type StepKey = keyof CustomizeOptions;
 
-const PreviewModal: React.FC<PreviewModalProps> = ({ isOpen, onClose, selections, total }) => {
-  if (!isOpen) return null;
+const STEPS: { key: StepKey; title: string; rule: string; min: number; max: number }[] = [
+  { key: 'bases', title: 'Base', rule: 'Choose 1', min: 1, max: 1 },
+  { key: 'flavors', title: 'Flavors', rule: 'Choose 1 to 3', min: 1, max: 3 },
+  { key: 'toppings', title: 'Toppings', rule: 'Up to 5, optional', min: 0, max: 5 },
+  { key: 'drizzles', title: 'Drizzle', rule: 'Optional', min: 0, max: 1 },
+];
 
-  return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 max-w-2xl w-full mx-4">
-        <div className="flex justify-between items-center mb-6">
-          <h2 className="text-2xl font-bold text-gray-900">Your Custom Sundae</h2>
-          <button onClick={onClose} className="text-gray-500 hover:text-gray-700">
-            <Eye className="h-6 w-6" />
-          </button>
-        </div>
-
-        <div className="space-y-6">
-          <div>
-            <h3 className="font-medium text-gray-900 mb-2">Base</h3>
-            <p className="text-gray-600">{selections.base?.name || 'No base selected'}</p>
-          </div>
-
-          <div>
-            <h3 className="font-medium text-gray-900 mb-2">Flavors</h3>
-            {selections.flavors.length > 0 ? (
-              <ul className="list-disc list-inside text-gray-600">
-                {selections.flavors.map(flavor => (
-                  <li key={flavor.id}>{flavor.name}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-gray-600">No flavors selected</p>
-            )}
-          </div>
-
-          <div>
-            <h3 className="font-medium text-gray-900 mb-2">Toppings</h3>
-            {selections.toppings.length > 0 ? (
-              <ul className="list-disc list-inside text-gray-600">
-                {selections.toppings.map(topping => (
-                  <li key={topping.id}>{topping.name}</li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-gray-600">No toppings selected</p>
-            )}
-          </div>
-
-          <div>
-            <h3 className="font-medium text-gray-900 mb-2">Drizzle</h3>
-            <p className="text-gray-600">{selections.drizzle?.name || 'No drizzle selected'}</p>
-          </div>
-
-          <div className="pt-4 border-t">
-            <div className="flex justify-between items-center">
-              <span className="text-lg font-medium text-gray-900">Total</span>
-              <span className="text-2xl font-bold text-gray-900">₱{total.toFixed(2)}</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-8 flex justify-end">
-          <Button variant="primary" onClick={onClose}>
-            Close Preview
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-};
+const emptySelection: Record<StepKey, string[]> = { bases: [], flavors: [], toppings: [], drizzles: [] };
 
 const Customize: React.FC = () => {
-  const [currentStep, setCurrentStep] = useState(0);
-  const [total, setTotal] = useState(0);
-  const [showPreview, setShowPreview] = useState(false);
-  const { 
-    options, 
-    selections, 
-    isLoading, 
-    error, 
-    fetchOptions, 
-    updateSelection, 
-    calculateTotal, 
-    resetSelections 
-  } = useCustomizeStore();
-  const { addToCart } = useCartStore();
+  const { options, isLoading, error, fetchOptions } = useCustomizeStore();
+  const { addCustomSundae } = useCartStore();
+  const navigate = useNavigate();
+  const [selected, setSelected] = useState(emptySelection);
+  const [step, setStep] = useState(0);
+  const [quantity, setQuantity] = useState(1);
+  const [isAdding, setIsAdding] = useState(false);
 
   useEffect(() => {
     fetchOptions();
   }, [fetchOptions]);
 
-  useEffect(() => {
-    const updateTotal = async () => {
-      const newTotal = await calculateTotal();
-      setTotal(newTotal);
+  const byId = useMemo(() => {
+    const map = new Map<string, CustomizationOption>();
+    Object.values(options).flat().forEach((o) => map.set(o.id, o));
+    return map;
+  }, [options]);
+
+  const unitPrice = Object.values(selected).flat().reduce((sum, id) => sum + (byId.get(id)?.price || 0), 0);
+  const stepValid = (i: number) => selected[STEPS[i].key].length >= STEPS[i].min;
+  const allValid = STEPS.every((_, i) => stepValid(i));
+  const current = STEPS[step];
+
+  const toggle = (key: StepKey, id: string) => {
+    const rule = STEPS.find((s) => s.key === key)!;
+    setSelected((prev) => {
+      const list = prev[key];
+      if (list.includes(id)) return { ...prev, [key]: list.filter((x) => x !== id) };
+      if (rule.max === 1) return { ...prev, [key]: [id] };
+      if (list.length >= rule.max) {
+        toast.info(`You can pick up to ${rule.max} ${rule.title.toLowerCase()}`, { toastId: 'max' });
+        return prev;
+      }
+      return { ...prev, [key]: [...list, id] };
+    });
+  };
+
+  const handleAdd = async () => {
+    if (!allValid) {
+      setStep(STEPS.findIndex((_, i) => !stepValid(i)));
+      return;
+    }
+    const payload: CustomSundaeSelection = {
+      base: selected.bases[0],
+      flavors: selected.flavors,
+      toppings: selected.toppings,
+      drizzle: selected.drizzles[0] || null,
     };
-    updateTotal();
-  }, [selections, calculateTotal]);
-
-  const steps = [
-    {
-      title: 'Choose Your Base',
-      description: 'Start with your preferred ice cream base',
-      options: options.bases,
-      category: 'base'
-    },
-    {
-      title: 'Select Flavors',
-      description: 'Add up to 3 additional flavors',
-      options: options.flavors,
-      category: 'flavors'
-    },
-    {
-      title: 'Add Toppings',
-      description: 'Choose your favorite toppings',
-      options: options.toppings,
-      category: 'toppings'
-    },
-    {
-      title: 'Finish with Drizzle',
-      description: 'Top it off with a delicious sauce',
-      options: options.drizzles,
-      category: 'drizzle'
-    }
-  ];
-
-  const isStepComplete = (stepIndex: number) => {
-    switch (stepIndex) {
-      case 0:
-        return !!selections.base;
-      case 1:
-        return selections.flavors.length > 0;
-      case 2:
-        return selections.toppings.length > 0;
-      case 3:
-        return !!selections.drizzle;
-      default:
-        return false;
-    }
-  };
-
-  const handleAddToCart = async () => {
+    setIsAdding(true);
     try {
-      const currentSelections = getCurrentSelections();
-      const customProduct = {
-        id: `custom-${Date.now()}`,
-        name: 'Custom Sundae',
-        description: `Base: ${currentSelections.base?.name || ''}, ` +
-          `Flavors: ${currentSelections.flavors.map(f => f.name).join(', ')}, ` +
-          `Toppings: ${currentSelections.toppings.map(t => t.name).join(', ')}, ` +
-          `Drizzle: ${currentSelections.drizzle?.name || ''}`,
-        price: total
-      };
-      
-      await addToCart(customProduct.id, 1);
-      toast.success('Custom sundae added to cart!');
-      resetSelections();
-      setCurrentStep(0);
-    } catch (error) {
-      toast.error('Failed to add to cart');
+      await addCustomSundae(payload, quantity);
+      toast.success('Your sundae is in the cart');
+      setSelected(emptySelection);
+      setQuantity(1);
+      setStep(0);
+      navigate('/dashboard/cart');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not add your sundae');
+    } finally {
+      setIsAdding(false);
     }
   };
-
-  const getCurrentSelections = () => ({
-    base: selections.base ? options.bases.find(b => b.id === selections.base) || null : null,
-    flavors: selections.flavors.map(id => options.flavors.find(f => f.id === id)).filter(Boolean) as CustomizationOption[],
-    toppings: selections.toppings.map(id => options.toppings.find(t => t.id === id)).filter(Boolean) as CustomizationOption[],
-    drizzle: selections.drizzle ? options.drizzles.find(d => d.id === selections.drizzle) || null : null
-  });
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader className="w-8 h-8 animate-spin text-pastelBlue" />
-      </div>
-    );
-  }
 
   if (error) {
     return (
-      <div className="p-6 text-center">
-        <p className="text-red-500 mb-4">{error}</p>
-        <Button variant="primary" onClick={fetchOptions}>
-          Retry
-        </Button>
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <p className="text-ink-soft">{error}</p>
+        <Button className="mt-4" variant="outline" onClick={fetchOptions}>Try again</Button>
       </div>
     );
   }
 
   return (
-    <div className="p-6">
-      <div className="max-w-4xl mx-auto">
-        {/* Progress Steps */}
-        <div className="mb-8">
-          <div className="flex justify-between">
-            {steps.map((step, index) => (
-              <div
-                key={index}
-                className={`flex-1 ${
-                  index < steps.length - 1 ? 'relative' : ''
+    <div className="mx-auto grid max-w-6xl gap-10 px-4 pb-24 pt-10 sm:px-6 lg:grid-cols-[1fr_340px]">
+      <div>
+        <p className="eyebrow">Build a sundae</p>
+        <h1 className="mt-2 text-4xl font-semibold sm:text-5xl">Make it yours</h1>
+
+        <nav className="mt-8 grid grid-cols-4 gap-1 border-b border-line" aria-label="Steps">
+          {STEPS.map((s, i) => {
+            const done = stepValid(i) && selected[s.key].length > 0;
+            return (
+              <button
+                key={s.key}
+                onClick={() => setStep(i)}
+                aria-current={i === step ? 'step' : undefined}
+                className={`-mb-px flex items-center gap-2 border-b-2 pb-3 text-left text-sm transition-colors ${
+                  i === step ? 'border-ink text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                 }`}
               >
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                    index <= currentStep
-                      ? 'bg-pastelBlue text-white'
-                      : 'bg-gray-200 text-gray-500'
-                  }`}
-                >
-                  {index < currentStep && isStepComplete(index) ? (
-                    <Check className="w-4 h-4" />
-                  ) : (
-                    index + 1
-                  )}
-                </div>
-                {index < steps.length - 1 && (
-                  <div
-                    className={`absolute top-4 -right-1/2 w-full h-0.5 ${
-                      index < currentStep ? 'bg-pastelBlue' : 'bg-gray-200'
-                    }`}
-                  />
-                )}
-                <p className="mt-2 text-sm text-gray-600">{step.title}</p>
-              </div>
-            ))}
-          </div>
+                <span className={`price flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs ${done ? 'bg-mint-500 text-ink' : i === step ? 'bg-ink text-cream' : 'bg-ink/10'}`}>
+                  {done ? <Check className="h-3.5 w-3.5" /> : i + 1}
+                </span>
+                <span className="hidden font-medium sm:inline">{s.title}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-6 flex items-baseline justify-between">
+          <h2 className="text-2xl font-semibold">{current.title}</h2>
+          <p className="text-sm text-ink-muted">{current.rule} · {selected[current.key].length} selected</p>
         </div>
 
-        {/* Current Step Content */}
-        <Card className="mb-8">
-          <CardContent className="p-6">
-            <h2 className="text-2xl font-semibold text-gray-900 mb-2">
-              {steps[currentStep].title}
-            </h2>
-            <p className="text-gray-600 mb-6">{steps[currentStep].description}</p>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          {isLoading && options[current.key].length === 0
+            ? Array.from({ length: 6 }).map((_, i) => <div key={i} className="h-36 animate-pulse rounded-2xl bg-cream-deep" />)
+            : options[current.key].map((o) => {
+                const on = selected[current.key].includes(o.id);
+                return (
+                  <button
+                    key={o.id}
+                    onClick={() => toggle(current.key, o.id)}
+                    aria-pressed={on}
+                    className={`relative flex flex-col items-start rounded-2xl border p-4 text-left transition-colors ${
+                      on ? 'border-ink bg-paper ring-1 ring-ink' : 'border-line bg-paper hover:border-ink/40'
+                    }`}
+                  >
+                    <span className="text-3xl" aria-hidden>{o.emoji || '🍨'}</span>
+                    <span className="mt-3 font-medium leading-tight">{o.name}</span>
+                    <span className="mt-0.5 text-[13px] text-ink-muted">{o.description}</span>
+                    <span className="price mt-3 text-sm">{current.key === 'bases' ? '' : '+'}₱{o.price}</span>
+                    {on && (
+                      <span className="absolute right-3 top-3 flex h-6 w-6 items-center justify-center rounded-full bg-ink text-cream">
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+        </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-              {steps[currentStep].options?.map((option) => (
-                <button
-                  key={option.id}
-                  onClick={() => updateSelection(steps[currentStep].category, option.id)}
-                  className={`p-4 rounded-lg border-2 transition-all ${
-                    (steps[currentStep].category === 'base' && selections.base === option.id) ||
-                    (steps[currentStep].category === 'flavors' && selections.flavors.includes(option.id)) ||
-                    (steps[currentStep].category === 'toppings' && selections.toppings.includes(option.id)) ||
-                    (steps[currentStep].category === 'drizzle' && selections.drizzle === option.id)
-                      ? 'border-pastelBlue bg-pastelBlue/10'
-                      : 'border-gray-200 hover:border-pastelBlue/50'
-                  }`}
-                >
-                  <div className="relative pt-[100%] mb-4">
-                    <img
-                      src={`http://localhost:5000${option.image}`}
-                      alt={option.name}
-                      className="absolute inset-0 w-full h-full object-cover rounded-lg"
-                      onError={(e) => {
-                        const target = e.target as HTMLImageElement;
-                        target.src = 'https://via.placeholder.com/200x200?text=Image+Not+Found';
-                      }}
-                    />
-                  </div>
-                  <div className="text-left">
-                    <h3 className="font-medium text-gray-900">{option.name}</h3>
-                    <p className="text-sm text-gray-600 mb-2">{option.description}</p>
-                    <p className="text-lg font-semibold text-pastelBlue">₱{option.price}</p>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Navigation and Summary */}
-        <div className="flex flex-col md:flex-row justify-between items-center gap-4">
-          <div className="flex gap-4">
-            <Button
-              variant="outline"
-              onClick={() => setCurrentStep(prev => prev - 1)}
-              disabled={currentStep === 0}
-            >
-              <ChevronLeft className="w-4 h-4 mr-2" />
-              Previous
+        <div className="mt-8 flex justify-between">
+          <Button variant="ghost" onClick={() => setStep((s) => s - 1)} disabled={step === 0}>Back</Button>
+          {step < STEPS.length - 1 ? (
+            <Button onClick={() => setStep((s) => s + 1)} disabled={!stepValid(step)}>
+              {selected[current.key].length === 0 && current.min === 0 ? 'Skip' : 'Next'}: {STEPS[step + 1].title}
             </Button>
-
-            {currentStep < steps.length - 1 ? (
-              <Button
-                variant="primary"
-                onClick={() => setCurrentStep(prev => prev + 1)}
-                disabled={!isStepComplete(currentStep)}
-              >
-                Next
-                <ChevronRight className="w-4 h-4 ml-2" />
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                onClick={handleAddToCart}
-                disabled={!isStepComplete(currentStep)}
-              >
-                <ShoppingCart className="w-4 h-4 mr-2" />
-                Add to Cart
-              </Button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="text-center">
-              <p className="text-lg font-semibold text-gray-900">
-                Total: ₱{total.toFixed(2)}
-              </p>
-            </div>
-
-            <Button
-              variant="outline"
-              onClick={() => setShowPreview(true)}
-              disabled={!isStepComplete(currentStep)}
-            >
-              <Eye className="w-4 h-4 mr-2" />
-              Preview Sundae
-            </Button>
-          </div>
+          ) : (
+            <Button onClick={handleAdd} isLoading={isAdding} disabled={!allValid}>Add to cart · {formatPeso(unitPrice * quantity)}</Button>
+          )}
         </div>
       </div>
 
-      <PreviewModal
-        isOpen={showPreview}
-        onClose={() => setShowPreview(false)}
-        selections={getCurrentSelections()}
-        total={total}
-      />
+      <aside className="lg:sticky lg:top-24 lg:self-start">
+        <div className="panel overflow-hidden">
+          <div className="border-b border-dashed border-line px-5 py-4">
+            <p className="eyebrow">Your cup</p>
+          </div>
+          <dl className="space-y-4 px-5 py-4 text-sm">
+            {STEPS.map((s, i) => (
+              <div key={s.key}>
+                <dt className="flex items-center justify-between">
+                  <button onClick={() => setStep(i)} className="font-medium hover:underline">{s.title}</button>
+                  {!stepValid(i) && <span className="text-xs text-berry-600">needed</span>}
+                </dt>
+                <dd className="mt-1 space-y-0.5 text-ink-soft">
+                  {selected[s.key].length === 0 && <span className="text-ink-muted">—</span>}
+                  {selected[s.key].map((id) => {
+                    const o = byId.get(id);
+                    return o ? (
+                      <div key={id} className="flex justify-between gap-3">
+                        <span>{o.emoji} {o.name}</span>
+                        <span className="price">₱{o.price}</span>
+                      </div>
+                    ) : null;
+                  })}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <div className="space-y-4 border-t border-dashed border-line px-5 py-4">
+            <div className="flex items-center justify-between">
+              <span className="text-sm text-ink-soft">Quantity</span>
+              <div className="flex items-center rounded-full border border-line">
+                <button className="p-2 disabled:opacity-30" onClick={() => setQuantity((q) => q - 1)} disabled={quantity <= 1} aria-label="Fewer"><Minus className="h-4 w-4" /></button>
+                <span className="price w-8 text-center" aria-live="polite">{quantity}</span>
+                <button className="p-2 disabled:opacity-30" onClick={() => setQuantity((q) => q + 1)} disabled={quantity >= 20} aria-label="More"><Plus className="h-4 w-4" /></button>
+              </div>
+            </div>
+            <div className="flex items-baseline justify-between">
+              <span className="font-medium">Total</span>
+              <span className="price text-2xl">{formatPeso(unitPrice * quantity)}</span>
+            </div>
+            <Button fullWidth size="lg" onClick={handleAdd} isLoading={isAdding} disabled={!allValid}>Add to cart</Button>
+            {Object.values(selected).flat().length > 0 && (
+              <button onClick={() => { setSelected(emptySelection); setStep(0); }} className="mx-auto flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink">
+                <RotateCcw className="h-3.5 w-3.5" /> Start over
+              </button>
+            )}
+          </div>
+        </div>
+      </aside>
     </div>
   );
 };

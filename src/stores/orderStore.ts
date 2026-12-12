@@ -1,34 +1,47 @@
 import { create } from 'zustand';
-import api from '../utils/api';
-import { toast } from 'react-toastify';
+import api, { getErrorMessage } from '../utils/api';
 
-interface OrderItem {
+export interface OrderItem {
   productId: string;
   name: string;
+  description?: string;
+  image?: string;
   quantity: number;
   price: number;
   total: number;
+  custom?: boolean;
 }
+
+export type OrderStatus = 'pending' | 'processing' | 'delivered' | 'cancelled';
 
 export interface Order {
   id: string;
   orderId: string;
   userId: string;
-  customerName: string;
-  customerEmail: string;
+  customerName?: string;
+  customerEmail?: string;
   items: OrderItem[];
+  subtotal?: number;
+  shippingFee?: number;
+  discount?: number;
+  promoCode?: string | null;
   total: number;
-  status: 'pending' | 'processing' | 'delivered' | 'cancelled';
+  paymentMethod?: string;
+  status: OrderStatus;
   createdAt: string;
   updatedAt: string;
-  shippingAddress: {
-    street: string;
-    city: string;
-    province: string;
-    zipCode: string;
-  };
+  shippingAddress: { street?: string; barangay?: string; city?: string; province?: string; zipCode?: string };
   deliveryPreference: 'delivery' | 'pickup';
   specialInstructions?: string;
+}
+
+export interface NewOrder {
+  items: Array<{ productId: string; quantity: number }>;
+  shippingAddress: { street: string; barangay?: string; city: string; province: string; zipCode: string };
+  paymentMethod: string;
+  deliveryPreference: 'delivery' | 'pickup';
+  specialInstructions?: string;
+  promoCode?: string;
 }
 
 interface OrderStore {
@@ -36,19 +49,9 @@ interface OrderStore {
   isLoading: boolean;
   error: string | null;
   fetchOrders: () => Promise<void>;
-  updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void>;
-  createOrder: (orderData: {
-    items: Array<{ productId: string; quantity: number }>;
-    shippingAddress: {
-      street: string;
-      city: string;
-      province: string;
-      zipCode: string;
-    };
-    paymentMethod: string;
-    deliveryPreference?: 'delivery' | 'pickup';
-    specialInstructions?: string;
-  }) => Promise<void>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  cancelOrder: (orderId: string) => Promise<void>;
+  createOrder: (orderData: NewOrder) => Promise<Order>;
 }
 
 const useOrderStore = create<OrderStore>((set) => ({
@@ -62,44 +65,24 @@ const useOrderStore = create<OrderStore>((set) => ({
       const response = await api.get('/orders');
       set({ orders: response.data, isLoading: false });
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to fetch orders';
-      console.error('Error fetching orders:', errorMessage);
-      set({ error: errorMessage, isLoading: false });
-      toast.error(errorMessage);
+      set({ error: getErrorMessage(err, 'Failed to load orders'), isLoading: false });
     }
   },
 
-  updateOrderStatus: async (orderId: string, status: Order['status']) => {
-    try {
-      await api.put(`/orders/${orderId}/status`, { status });
-      set((state) => ({
-        orders: state.orders.map((order) =>
-          order.orderId === orderId ? { ...order, status } : order
-        )
-      }));
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to update order status';
-      console.error('Error updating order status:', errorMessage);
-      throw new Error(errorMessage);
-    }
+  updateOrderStatus: async (orderId, status) => {
+    await api.put(`/orders/${orderId}/status`, { status });
+    set((s) => ({ orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status } : o)) }));
+  },
+
+  cancelOrder: async (orderId) => {
+    await api.post(`/orders/${orderId}/cancel`);
+    set((s) => ({ orders: s.orders.map((o) => (o.orderId === orderId ? { ...o, status: 'cancelled' } : o)) }));
   },
 
   createOrder: async (orderData) => {
-    set({ isLoading: true, error: null });
-    try {
-      const response = await api.post('/orders', orderData);
-      set((state) => ({
-        orders: [...state.orders, response.data],
-        isLoading: false
-      }));
-      toast.success('Order created successfully');
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to create order';
-      console.error('Error creating order:', errorMessage);
-      set({ error: errorMessage, isLoading: false });
-      toast.error(errorMessage);
-      throw err;
-    }
+    const response = await api.post('/orders', orderData);
+    set((s) => ({ orders: [response.data, ...s.orders] }));
+    return response.data;
   },
 }));
 

@@ -1,16 +1,36 @@
 import os
+import html
 import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from datetime import datetime, timedelta
 
-SMTP_SERVER = "smtp.gmail.com"
-SMTP_PORT = 587
-SENDER_EMAIL = "no-reply@choosedae.com"
-GMAIL_EMAIL = "redacted@example.com"
-GMAIL_APP_PASSWORD = "REMOVED-ROTATE-THIS"
+# Credentials come from backend/.env (see .env.example). Never commit real values.
+SMTP_SERVER = os.getenv("SMTP_SERVER", "smtp.gmail.com")
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SENDER_EMAIL = os.getenv("SMTP_SENDER", "no-reply@choosedae.com")
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+
+
+def smtp_configured():
+    return bool(SMTP_USER and SMTP_PASSWORD)
+
+
+def _send(msg):
+    """Send via SMTP, or print to the console in dev when SMTP is not configured."""
+    if not smtp_configured():
+        print(f"[mailer:dev] SMTP not configured; would send '{msg['Subject']}' to {msg['To']}")
+        return
+    with smtplib.SMTP(SMTP_SERVER, SMTP_PORT, timeout=15) as server:
+        server.starttls()
+        server.login(SMTP_USER, SMTP_PASSWORD)
+        server.send_message(msg)
 
 def send_otp_email(recipient_email, otp):
+    if not smtp_configured():
+        print(f"[mailer:dev] Password reset code for {recipient_email}: {otp}")
+        return True
     try:
         # Create message
         msg = MIMEMultipart('alternative')
@@ -71,20 +91,13 @@ def send_otp_email(recipient_email, otp):
         # Attach HTML content
         msg.attach(MIMEText(html_content, 'html'))
         
-        # Create SMTP session
-        server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
-        server.starttls()
-        server.login(GMAIL_EMAIL, GMAIL_APP_PASSWORD)
-        
-        # Send email
-        server.send_message(msg)
-        server.quit()
+        _send(msg)
         
         print(f"OTP email sent successfully to {recipient_email}")
         return True
     except Exception as e:
         print(f"Error sending email: {str(e)}")
-        return False
+        raise Exception(f"Failed to send email: {str(e)}")
 
 def send_custom_email(recipient_email, subject, message):
     try:
@@ -100,12 +113,12 @@ def send_custom_email(recipient_email, subject, message):
             <div style="background-color: #ffffff; border-radius: 24px; padding: 40px; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);">
                 <div style="text-align: center; margin-bottom: 32px;">
                     <h1 style="margin: 0; color: #1a1a1a; font-size: 24px; font-weight: 700;">
-                        {subject}
+                        {html.escape(subject)}
                     </h1>
                 </div>
                 
                 <div style="color: #4b5563; font-size: 16px; line-height: 24px;">
-                    {message}
+                    {html.escape(message).replace(chr(10), '<br>')}
                 </div>
 
                 <div style="text-align: center; margin-top: 40px; padding-top: 32px; border-top: 1px solid #e5e7eb;">
@@ -130,14 +143,7 @@ def send_custom_email(recipient_email, subject, message):
         # Attach HTML content
         msg.attach(MIMEText(html_content, 'html'))
         
-        # Create SMTP session
-        server = smtplib.SMTP(SMTP_SERVER, SMTP_PORT)
-        server.starttls()
-        server.login(GMAIL_EMAIL, GMAIL_APP_PASSWORD)
-        
-        # Send email
-        server.send_message(msg)
-        server.quit()
+        _send(msg)
         
         print(f"Custom email sent successfully to {recipient_email}")
         return True

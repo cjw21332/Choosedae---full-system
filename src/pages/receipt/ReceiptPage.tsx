@@ -1,195 +1,122 @@
 import React, { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { Card, CardContent } from '../../components/ui/Card';
+import { Link, useParams } from 'react-router-dom';
+import { ArrowLeft, Printer } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { getOrderById, formatPeso } from '../../utils/api';
+import type { Order } from '../../stores/orderStore';
 import Button from '../../components/ui/Button';
-import { ArrowLeft, Printer, Download, Loader } from 'lucide-react';
-import { getOrderById } from '../../utils/api';
-import { toast } from 'react-toastify';
+import StatusBadge from '../../components/shop/StatusBadge';
+import Logo from '../../components/layout/Logo';
 
-interface OrderItem {
-  name: string;
-  quantity: number;
-  price: number;
-  total: number;
-}
-
-interface Order {
-  id: string;
-  items: OrderItem[];
-  total: number;
-  status: string;
-  createdAt: string;
-  shippingAddress: {
-    street: string;
-    city: string;
-    province: string;
-    zipCode: string;
-  };
-  deliveryPreference: 'delivery' | 'pickup';
-  specialInstructions?: string;
-}
+const PAYMENT_LABEL: Record<string, string> = { cod: 'Cash on delivery', cash: 'Cash', card: 'Card', gcash: 'GCash' };
+const STEPS = ['pending', 'processing', 'delivered'] as const;
 
 const ReceiptPage: React.FC = () => {
-  const { orderId } = useParams<{ orderId: string }>();
-  const navigate = useNavigate();
+  const { orderId = '' } = useParams();
+  const { user, isLoading: authLoading } = useAuth();
   const [order, setOrder] = useState<Order | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
-    const fetchOrder = async () => {
-      try {
-        if (!orderId) return;
-        const data = await getOrderById(orderId);
-        setOrder(data);
-      } catch (error) {
-        toast.error('Failed to fetch order details');
-        console.error('Error fetching order:', error);
-      } finally {
-        setIsLoading(false);
-      }
-    };
+    if (authLoading) return;
+    getOrderById(orderId).then(setOrder).catch((e) => setError(e instanceof Error ? e.message : 'Could not load receipt'));
+  }, [orderId, authLoading]);
 
-    fetchOrder();
-  }, [orderId]);
+  const back = user?.role === 'admin' ? '/admin/orders' : '/dashboard/orders';
 
-  const handlePrint = () => {
-    window.print();
-  };
-
-  const handleDownload = () => {
-    window.print(); // For now, we'll use print as PDF. Later we can implement proper PDF generation
-  };
-
-  if (isLoading) {
+  if (error) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader className="w-8 h-8 animate-spin text-pastelBlue" />
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <p className="font-display text-2xl">We couldn’t find that receipt</p>
+        <p className="mt-2 text-ink-muted">{error}</p>
+        <Link to={back}><Button className="mt-6" variant="outline">Back to orders</Button></Link>
       </div>
     );
   }
+  if (!order) return <div className="mx-auto mt-16 h-[600px] max-w-lg animate-pulse rounded-2xl bg-cream-deep" />;
 
-  if (!order) {
-    return (
-      <div className="p-6 text-center">
-        <p className="text-red-500 mb-4">Order not found</p>
-        <Button variant="primary" onClick={() => navigate('/dashboard/orders')}>
-          Back to Orders
-        </Button>
-      </div>
-    );
-  }
+  const stepIndex = STEPS.indexOf(order.status as (typeof STEPS)[number]);
+  const subtotal = order.subtotal ?? order.items.reduce((s, i) => s + i.price * i.quantity, 0);
+  const addr = order.shippingAddress || {};
 
   return (
-    <div className="p-6 max-w-4xl mx-auto">
-      <div className="flex justify-between items-center mb-6">
-        <Button
-          variant="outline"
-          onClick={() => navigate('/dashboard/orders')}
-          className="print:hidden"
-        >
-          <ArrowLeft className="w-4 h-4 mr-2" />
-          Back to Orders
-        </Button>
-        <div className="flex gap-2 print:hidden">
-          <Button variant="outline" onClick={handlePrint}>
-            <Printer className="w-4 h-4 mr-2" />
-            Print
-          </Button>
-          <Button variant="outline" onClick={handleDownload}>
-            <Download className="w-4 h-4 mr-2" />
-            Download
-          </Button>
-        </div>
+    <div className="min-h-screen px-4 py-10 print:bg-white print:p-0">
+      <div className="mx-auto mb-6 flex max-w-lg items-center justify-between print:hidden">
+        <Link to={back} className="flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink"><ArrowLeft className="h-4 w-4" /> Orders</Link>
+        <Button variant="outline" size="sm" onClick={() => window.print()}><Printer className="h-4 w-4" /> Print</Button>
       </div>
 
-      <Card className="mb-8">
-        <CardContent className="p-8">
-          <div className="flex justify-between items-start mb-8">
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900 mb-2">
-                Order Receipt
-              </h1>
-              <p className="text-gray-600">
-                Order #{order.id}
-              </p>
-              <p className="text-gray-600">
-                Date: {new Date(order.createdAt).toLocaleDateString()}
-              </p>
-            </div>
-            <div className="text-right">
-              <img 
-                src="/src/uploads/logo/logo_without_bg.png"
-                alt="Choosedae"
-                className="h-16 w-auto mb-2"
-              />
-              <p className="text-xl font-semibold bg-gradient-to-r from-pastelBlue to-pastelPink bg-clip-text text-transparent">
-                Choosedae
-              </p>
-            </div>
+      <article className="mx-auto max-w-lg rounded-2xl border border-line bg-paper print:border-0">
+        <header className="flex items-start justify-between border-b border-dashed border-line px-7 py-6">
+          <div>
+            <Logo />
+            <p className="mt-2 text-sm text-ink-muted">Cadena de Amor, Quezon City</p>
           </div>
+          <div className="text-right">
+            <p className="eyebrow">Order</p>
+            <p className="price mt-1 font-medium">#{order.orderId.slice(-6).toUpperCase()}</p>
+          </div>
+        </header>
 
-          <div className="border-t border-b py-6 mb-6">
-            <h2 className="text-lg font-semibold mb-4">Order Details</h2>
-            <div className="space-y-4">
-              {order.items.map((item, index) => (
-                <div key={index} className="flex justify-between">
-                  <div>
-                    <p className="font-medium">{item.name}</p>
-                    <p className="text-sm text-gray-600">Quantity: {item.quantity}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-medium">₱{item.total}</p>
-                    <p className="text-sm text-gray-600">₱{item.price} each</p>
-                  </div>
-                </div>
+        <section className="border-b border-dashed border-line px-7 py-5">
+          <div className="flex items-center justify-between">
+            <StatusBadge status={order.status} />
+            <span className="text-sm text-ink-muted">{new Date(order.createdAt).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+          </div>
+          {order.status !== 'cancelled' && (
+            <ol className="mt-5 grid grid-cols-3 gap-2 text-xs print:hidden">
+              {['Received', 'Preparing', order.deliveryPreference === 'pickup' ? 'Picked up' : 'Delivered'].map((label, i) => (
+                <li key={label}>
+                  <div className={`h-1 rounded-full ${i <= stepIndex ? 'bg-mint-500' : 'bg-line'}`} />
+                  <p className={`mt-1.5 ${i <= stepIndex ? 'text-ink' : 'text-ink-muted'}`}>{label}</p>
+                </li>
               ))}
-            </div>
-          </div>
+            </ol>
+          )}
+        </section>
 
-          <div className="mb-6">
-            <h2 className="text-lg font-semibold mb-4">Delivery Information</h2>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="text-gray-600">Delivery Method:</p>
-                <p className="font-medium">{order.deliveryPreference}</p>
-              </div>
-              <div>
-                <p className="text-gray-600">Status:</p>
-                <p className="font-medium capitalize">{order.status}</p>
-              </div>
-              {order.deliveryPreference === 'delivery' && (
-                <div className="col-span-2">
-                  <p className="text-gray-600">Delivery Address:</p>
-                  <p className="font-medium">
-                    {order.shippingAddress.street},
-                    {order.shippingAddress.city},
-                    {order.shippingAddress.province},
-                    {order.shippingAddress.zipCode}
-                  </p>
-                </div>
-              )}
-              {order.specialInstructions && (
-                <div className="col-span-2">
-                  <p className="text-gray-600">Special Instructions:</p>
-                  <p className="font-medium">{order.specialInstructions}</p>
-                </div>
-              )}
-            </div>
-          </div>
+        <section className="px-7 py-5">
+          <table className="w-full text-sm">
+            <thead className="sr-only"><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead>
+            <tbody>
+              {order.items.map((item, i) => (
+                <tr key={i} className="align-top">
+                  <td className="py-1.5 pr-3">
+                    {item.name}
+                    {item.custom && item.description && <span className="block text-xs text-ink-muted">{item.description.split(' | ').join(' · ')}</span>}
+                  </td>
+                  <td className="price whitespace-nowrap py-1.5 pr-3 text-ink-muted">{item.quantity} × {item.price}</td>
+                  <td className="price whitespace-nowrap py-1.5 text-right">{formatPeso(item.price * item.quantity)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <dl className="mt-4 space-y-1.5 border-t border-line pt-4 text-sm">
+            <div className="flex justify-between"><dt className="text-ink-soft">Subtotal</dt><dd className="price">{formatPeso(subtotal)}</dd></div>
+            {!!order.discount && <div className="flex justify-between text-mint-700"><dt>Discount {order.promoCode && `(${order.promoCode})`}</dt><dd className="price">−{formatPeso(order.discount)}</dd></div>}
+            <div className="flex justify-between"><dt className="text-ink-soft">{order.deliveryPreference === 'pickup' ? 'Pickup' : 'Delivery'}</dt><dd className="price">{order.shippingFee ? formatPeso(order.shippingFee) : 'Free'}</dd></div>
+            <div className="flex items-baseline justify-between pt-2"><dt className="font-medium">Total</dt><dd className="price text-2xl">{formatPeso(order.total)}</dd></div>
+          </dl>
+        </section>
 
-          <div className="border-t pt-6">
-            <div className="flex justify-between items-center">
-              <div className="text-lg font-semibold">Total Amount</div>
-              <div className="text-2xl font-bold">₱{order.total}</div>
-            </div>
+        <section className="grid gap-4 border-t border-dashed border-line px-7 py-5 text-sm sm:grid-cols-2">
+          <div>
+            <p className="eyebrow mb-1">{order.deliveryPreference === 'pickup' ? 'Pickup' : 'Deliver to'}</p>
+            {order.customerName && <p>{order.customerName}</p>}
+            {order.deliveryPreference === 'pickup' ? (
+              <p className="text-ink-soft">Cadena de Amor branch</p>
+            ) : (
+              <p className="text-ink-soft">{[addr.street, addr.barangay, addr.city, addr.zipCode].filter(Boolean).join(', ')}</p>
+            )}
           </div>
-        </CardContent>
-      </Card>
-
-      <div className="text-center text-gray-500 text-sm">
-        <p>Thank you for choosing Choosedae!</p>
-        <p>For any questions, please contact support@choosedae.com</p>
-      </div>
+          <div>
+            <p className="eyebrow mb-1">Payment</p>
+            <p>{PAYMENT_LABEL[order.paymentMethod || ''] || '—'}</p>
+            {order.specialInstructions && <p className="mt-2 text-ink-soft">“{order.specialInstructions}”</p>}
+          </div>
+        </section>
+        <footer className="border-t border-dashed border-line px-7 py-4 text-center text-xs text-ink-muted">Thank you for choosing Choosedae.</footer>
+      </article>
     </div>
   );
 };

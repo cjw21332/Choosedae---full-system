@@ -12,19 +12,21 @@ import Profile from './Profile';
 import Contact from './Contact';
 
 const Dashboard: React.FC = () => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const navigate = useNavigate();
 
   React.useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      navigate('/login');
+      navigate(`/login?next=${encodeURIComponent(window.location.pathname)}`, { replace: true });
+    } else if (!isLoading && user?.role === 'admin') {
+      navigate('/admin', { replace: true });
     }
-  }, [isAuthenticated, isLoading, navigate]);
+  }, [isAuthenticated, isLoading, user, navigate]);
 
   if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-t-2 border-b-2 border-pastelBlue"></div>
+        <div className="h-8 w-8 animate-spin rounded-full border-2 border-ink border-t-transparent" />
       </div>
     );
   }

@@ -1,33 +1,38 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useId } from 'react';
 
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
   error?: string;
+  hint?: string;
   fullWidth?: boolean;
 }
 
 const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, fullWidth = true, className = '', ...props }, ref) => {
-    const inputClasses = `
-      border rounded-lg px-3 py-2 outline-none transition-all duration-200
-      ${error ? 'border-red-500 focus:border-red-500' : 'border-gray-300 focus:border-pastelBlue'}
-      ${fullWidth ? 'w-full' : ''}
-      ${className}
-    `;
-
+  ({ label, error, hint, fullWidth = true, className = '', id, ...props }, ref) => {
+    const autoId = useId();
+    const inputId = id || autoId;
+    const describedBy = error ? `${inputId}-error` : hint ? `${inputId}-hint` : undefined;
     return (
-      <div className={`mb-4 ${fullWidth ? 'w-full' : ''}`}>
+      <div className={fullWidth ? 'w-full' : ''}>
         {label && (
-          <label className="block text-sm font-medium text-gray-700 mb-1">
+          <label htmlFor={inputId} className="label">
             {label}
+            {props.required && <span className="ml-0.5 text-berry-600" aria-hidden>*</span>}
           </label>
         )}
         <input
           ref={ref}
-          className={inputClasses}
+          id={inputId}
+          aria-invalid={!!error || undefined}
+          aria-describedby={describedBy}
+          className={`field ${error ? 'field-error' : ''} ${className}`}
           {...props}
         />
-        {error && <p className="mt-1 text-sm text-red-500">{error}</p>}
+        {error ? (
+          <p id={`${inputId}-error`} className="mt-1.5 text-[13px] text-berry-600">{error}</p>
+        ) : hint ? (
+          <p id={`${inputId}-hint`} className="mt-1.5 text-[13px] text-ink-muted">{hint}</p>
+        ) : null}
       </div>
     );
   }

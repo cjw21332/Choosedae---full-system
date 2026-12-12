@@ -5,10 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "tsc -p tsconfig.app.json --noEmit && vite build",
     "lint": "eslint .",
+    "typecheck": "tsc -p tsconfig.app.json --noEmit",
     "preview": "vite preview",
-    "start-api": "cd backend && python app.py",
+    "setup:api": "cd backend && py -3.12 -m venv .venv && .venv\\Scripts\\python -m pip install -r requirements.txt",
+    "start-api": "cd backend && .venv\\Scripts\\python app.py",
+    "seed": "cd backend && .venv\\Scripts\\python seed.py",
+    "test:api": "cd backend && .venv\\Scripts\\python tests/smoke_test.py",
     "build:copy": "npm run build && xcopy /E /Y /I build\\* \"..\\ChoosedaeWeb\\react\\\""
   },
   "dependencies": {

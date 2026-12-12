@@ -1,251 +1,137 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Card, CardContent } from '../../components/ui/Card';
-import Button from '../../components/ui/Button';
-import { Minus, Plus, Trash2, ShoppingCart, Loader, RefreshCw } from 'lucide-react';
-import useCartStore from '../../stores/cartStore';
+import { Minus, Plus, X, ArrowRight } from 'lucide-react';
 import { toast } from 'react-toastify';
-import { CartItem } from '../../types';
+import Button from '../../components/ui/Button';
+import useCartStore from '../../stores/cartStore';
+import { formatPeso, getImageUrl, imageFallback } from '../../utils/api';
+import { FREE_DELIVERY_THRESHOLD } from '../../components/shop/pricing';
 
 const Cart: React.FC = () => {
   const { items, isLoading, error, fetchCart, updateQuantity, removeFromCart } = useCartStore();
-  const [isUpdating, setIsUpdating] = useState<string | null>(null);
-  const [isRemoving, setIsRemoving] = useState<string | null>(null);
-  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
-    const loadCart = async () => {
-      try {
-        await fetchCart();
-      } catch (error) {
-        console.error('Failed to load cart:', error);
-      }
-    };
-    loadCart();
+    fetchCart().catch(() => undefined);
   }, [fetchCart]);
 
-  const handleUpdateQuantity = async (productId: string, change: number) => {
+  const subtotal = items.reduce((sum, i) => sum + (i.product?.price || 0) * i.quantity, 0);
+  const toFree = FREE_DELIVERY_THRESHOLD - subtotal;
+
+  const change = async (productId: string, qty: number) => {
     try {
-      setIsUpdating(productId);
-      const item = items.find((item: CartItem) => item.productId === productId);
-      if (item) {
-        const newQuantity = Math.max(1, item.quantity + change);
-        await updateQuantity(productId, newQuantity);
-        toast.success('Cart updated successfully');
-      }
+      await updateQuantity(productId, qty);
     } catch (err) {
-      toast.error('Failed to update quantity. Please try again.');
-    } finally {
-      setIsUpdating(null);
+      toast.error(err instanceof Error ? err.message : 'Could not update quantity');
     }
   };
 
-  const handleRemoveItem = async (productId: string) => {
+  const remove = async (productId: string, name: string) => {
     try {
-      setIsRemoving(productId);
       await removeFromCart(productId);
-      toast.success('Item removed from cart');
+      toast.success(`Removed ${name}`);
     } catch (err) {
-      toast.error('Failed to remove item. Please try again.');
-    } finally {
-      setIsRemoving(null);
+      toast.error(err instanceof Error ? err.message : 'Could not remove item');
     }
   };
-
-  const handleRetry = async () => {
-    setRetryCount(prev => prev + 1);
-    try {
-      await fetchCart();
-      toast.success('Cart refreshed successfully');
-    } catch (err) {
-      toast.error('Failed to refresh cart. Please try again.');
-    }
-  };
-
-  const calculateSubtotal = () => {
-    return items.reduce((sum: number, item: CartItem) => {
-      if (item && item.product && typeof item.product.price === 'number') {
-        return sum + (item.product.price * item.quantity);
-      }
-      return sum;
-    }, 0);
-  };
-
-  const subtotal = calculateSubtotal();
-  const shipping = items.length > 0 ? 50 : 0;
-  const total = subtotal + shipping;
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="text-center">
-          <Loader className="w-12 h-12 text-pastelBlue animate-spin mx-auto mb-4" />
-          <p className="text-gray-600">Loading your cart...</p>
-        </div>
+      <div className="mx-auto max-w-5xl space-y-3 px-4 py-12 sm:px-6">
+        {[0, 1, 2].map((i) => <div key={i} className="h-28 animate-pulse rounded-2xl bg-cream-deep" />)}
       </div>
     );
   }
 
-  if (error) {
+  if (error && items.length === 0) {
     return (
-      <div className="p-6">
-        <div className="max-w-4xl mx-auto text-center">
-          <div className="bg-red-50 p-6 rounded-lg mb-6">
-            <h2 className="text-xl font-medium text-red-800 mb-2">Error Loading Cart</h2>
-            <p className="text-red-600 mb-4">{error}</p>
-            <Button 
-              variant="primary" 
-              onClick={handleRetry}
-              className="inline-flex items-center"
-            >
-              <RefreshCw className="w-4 h-4 mr-2" />
-              Retry {retryCount > 0 ? `(${retryCount})` : ''}
-            </Button>
-          </div>
-        </div>
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <p className="text-ink-soft">{error}</p>
+        <Button className="mt-4" variant="outline" onClick={() => fetchCart().catch(() => undefined)}>Try again</Button>
       </div>
     );
   }
 
-  if (!items || items.length === 0) {
+  if (items.length === 0) {
     return (
-      <div className="p-6">
-        <div className="max-w-4xl mx-auto text-center py-12">
-          <ShoppingCart className="w-16 h-16 text-gray-400 mx-auto mb-4" />
-          <h2 className="text-xl font-medium text-gray-900 mb-4">Your cart is empty</h2>
-          <p className="text-gray-600 mb-8">Add some delicious treats to your cart!</p>
-          <Link to="/dashboard/menu">
-            <Button variant="primary" size="lg">
-              Browse Menu
-            </Button>
-          </Link>
+      <div className="mx-auto max-w-md px-4 py-24 text-center">
+        <p className="text-5xl" aria-hidden>🍨</p>
+        <h1 className="mt-4 text-3xl font-semibold">Your cart is empty</h1>
+        <p className="mt-2 text-ink-soft">Pick something from the menu or build your own sundae.</p>
+        <div className="mt-8 flex justify-center gap-3">
+          <Link to="/dashboard/menu"><Button>Browse menu</Button></Link>
+          <Link to="/dashboard/customize"><Button variant="outline">Build a sundae</Button></Link>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="p-6">
-      <div className="max-w-4xl mx-auto">
-        <div className="flex justify-between items-center mb-8">
-          <h1 className="text-2xl font-bold text-gray-900">Shopping Cart</h1>
-          <p className="text-sm text-gray-600">
-            {items.length} {items.length === 1 ? 'item' : 'items'}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-2 space-y-4">
-            {items.map((item: CartItem) => (
-              <Card key={item.productId} className="overflow-hidden">
-                <CardContent className="p-4">
-                  <div className="flex items-center gap-4">
-                    {item.product && (
-                      <>
-                        <div className="w-24 h-24 relative rounded-lg overflow-hidden flex-shrink-0">
-                          <img
-                            src={`http://localhost:5000${item.product.image}`}
-                            alt={item.product.name}
-                            className="w-full h-full object-cover"
-                            onError={(e) => {
-                              const target = e.target as HTMLImageElement;
-                              target.src = 'https://via.placeholder.com/96x96?text=Image+Not+Found';
-                            }}
-                          />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <h3 className="text-lg font-medium text-gray-900 truncate">
-                            {item.product.name}
-                          </h3>
-                          <p className="text-sm text-gray-600 mb-2 line-clamp-2">
-                            {item.product.description}
-                          </p>
-                          <p className="text-lg font-semibold text-gray-900">
-                            ₱{item.product.price}
-                          </p>
-                        </div>
-                      </>
-                    )}
-                    <div className="flex flex-col items-end gap-4">
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleUpdateQuantity(item.productId, -1)}
-                          disabled={isUpdating === item.productId || item.quantity <= 1}
-                          className="p-1 h-8 w-8"
-                        >
-                          <Minus className="w-4 h-4" />
-                        </Button>
-                        <span className="w-12 text-center font-medium">
-                          {isUpdating === item.productId ? (
-                            <Loader className="w-4 h-4 mx-auto animate-spin" />
-                          ) : (
-                            item.quantity
-                          )}
-                        </span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => handleUpdateQuantity(item.productId, 1)}
-                          disabled={isUpdating === item.productId}
-                          className="p-1 h-8 w-8"
-                        >
-                          <Plus className="w-4 h-4" />
-                        </Button>
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleRemoveItem(item.productId)}
-                        disabled={isRemoving === item.productId}
-                        className="text-red-600 hover:text-red-700"
-                      >
-                        {isRemoving === item.productId ? (
-                          <Loader className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="w-4 h-4" />
-                        )}
-                      </Button>
-                    </div>
+    <div className="mx-auto max-w-5xl px-4 pb-24 pt-10 sm:px-6">
+      <h1 className="text-4xl font-semibold">Your cart</h1>
+      <div className="mt-8 grid gap-10 lg:grid-cols-[1fr_320px]">
+        <ul className="divide-y divide-line border-y border-line">
+          {items.map((item) => (
+            <li key={item.productId} className="flex gap-4 py-5">
+              <img
+                src={getImageUrl(item.product.image)}
+                alt=""
+                onError={imageFallback}
+                className="h-24 w-24 shrink-0 rounded-xl border border-line object-cover"
+              />
+              <div className="flex min-w-0 flex-1 flex-col">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-lg font-semibold">{item.product.name}</h2>
+                    <p className={`text-sm text-ink-muted ${item.product.custom ? '' : 'line-clamp-1'}`}>
+                      {item.product.custom ? item.product.description.split(' | ').join(' · ') : item.product.description}
+                    </p>
                   </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-
-          <div className="lg:sticky lg:top-6">
-            <Card>
-              <CardContent className="p-6">
-                <h2 className="text-lg font-semibold text-gray-900 mb-4">Order Summary</h2>
-                <div className="space-y-3">
-                  <div className="flex justify-between text-gray-600">
-                    <span>Subtotal</span>
-                    <span>₱{subtotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between text-gray-600">
-                    <span>Shipping</span>
-                    <span>₱{shipping.toFixed(2)}</span>
-                  </div>
-                  <div className="pt-3 border-t">
-                    <div className="flex justify-between font-semibold text-gray-900">
-                      <span>Total</span>
-                      <span>₱{total.toFixed(2)}</span>
-                    </div>
-                  </div>
+                  <button onClick={() => remove(item.productId, item.product.name)} className="-mr-2 rounded-full p-2 text-ink-muted hover:bg-ink/5 hover:text-ink" aria-label={`Remove ${item.product.name}`}>
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
-                <Link to="/dashboard/checkout">
-                  <Button variant="primary" size="lg" fullWidth className="mt-6">
-                    Proceed to Checkout
-                  </Button>
-                </Link>
-                <p className="text-sm text-gray-500 mt-4 text-center">
-                  Free shipping on orders above ₱1,000
-                </p>
-              </CardContent>
-            </Card>
+                <div className="mt-auto flex items-center justify-between pt-3">
+                  <div className="flex items-center rounded-full border border-line bg-paper">
+                    <button className="p-2 disabled:opacity-30" onClick={() => change(item.productId, item.quantity - 1)} disabled={item.quantity <= 1} aria-label="Decrease quantity">
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="price w-8 text-center" aria-live="polite">{item.quantity}</span>
+                    <button
+                      className="p-2 disabled:opacity-30"
+                      onClick={() => change(item.productId, item.quantity + 1)}
+                      disabled={item.quantity >= 99 || (!item.product.custom && item.product.stock !== undefined && item.quantity >= item.product.stock)}
+                      aria-label="Increase quantity"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <p className="price">{formatPeso(item.product.price * item.quantity)}</p>
+                </div>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <aside className="lg:sticky lg:top-24 lg:self-start">
+          <div className="panel p-5">
+            <div className="flex justify-between text-[15px]">
+              <span className="text-ink-soft">Subtotal</span>
+              <span className="price">{formatPeso(subtotal)}</span>
+            </div>
+            <p className="mt-2 text-sm text-ink-muted">
+              {toFree > 0 ? <>Delivery is ₱50. Add <span className="price text-ink">{formatPeso(toFree)}</span> more for free delivery.</> : 'You get free delivery.'}
+            </p>
+            {toFree > 0 && (
+              <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line">
+                <div className="h-full bg-mint-500" style={{ width: `${Math.min(100, (subtotal / FREE_DELIVERY_THRESHOLD) * 100)}%` }} />
+              </div>
+            )}
+            <Link to="/dashboard/checkout">
+              <Button size="lg" fullWidth className="mt-5">Checkout <ArrowRight className="h-4 w-4" /></Button>
+            </Link>
+            <Link to="/dashboard/menu" className="mt-3 block text-center text-sm text-ink-soft hover:text-ink">Keep browsing</Link>
           </div>
-        </div>
+        </aside>
       </div>
     </div>
   );

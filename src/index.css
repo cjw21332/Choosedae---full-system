@@ -2,59 +2,44 @@
 @tailwind components;
 @tailwind utilities;
 
-@keyframes modalAppear {
-  0% {
-    opacity: 0;
-    transform: scale(0.95) translateY(-20px);
+@layer base {
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    @apply bg-cream text-ink font-sans antialiased;
+    font-feature-settings: "ss01", "cv11";
   }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
+  h1, h2, h3 { @apply font-display text-ink; font-optical-sizing: auto; letter-spacing: -0.01em; }
+  ::selection { @apply bg-mint-200 text-ink; }
+  :focus-visible { @apply outline-none ring-2 ring-mint-500 ring-offset-2 ring-offset-cream; }
+  input, select, textarea { @apply text-ink; }
 }
 
-@keyframes checkmarkDraw {
-  0% {
-    stroke-dashoffset: 100;
+@layer components {
+  /* Form controls share one look; components and raw inputs both use these. */
+  .field {
+    @apply block w-full rounded-lg border border-line bg-paper px-3.5 py-2.5 text-[15px] text-ink placeholder:text-ink-muted/70
+      transition-colors focus:border-ink focus:outline-none focus:ring-0 disabled:bg-cream-deep disabled:text-ink-muted;
   }
-  100% {
-    stroke-dashoffset: 0;
-  }
+  .field-error { @apply border-berry-500 focus:border-berry-600; }
+  .label { @apply mb-1.5 block text-sm font-medium text-ink-soft; }
+  .eyebrow { @apply font-mono text-[11px] uppercase tracking-[0.14em] text-ink-muted; }
+  .price { @apply font-mono tabular-nums; }
+  .panel { @apply rounded-2xl border border-line bg-paper; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border border-line bg-paper px-2.5 py-0.5 text-xs font-medium text-ink-soft; }
 }
 
-@keyframes fadeIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+@keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px) } to { opacity: 1; transform: none } }
+@keyframes checkmarkDraw { from { stroke-dashoffset: 100 } to { stroke-dashoffset: 0 } }
+
+.animate-fade-in { animation: fadeIn .18s ease-out }
+.animate-modal, .animate-popup { animation: rise .22s cubic-bezier(.2,.8,.2,1) }
+.animate-checkmark { stroke-dasharray: 100; animation: checkmarkDraw .6s ease-out forwards }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
 
-@keyframes popup {
-  0% {
-    opacity: 0;
-    transform: scale(0.9) translateY(10px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1) translateY(0);
-  }
-}
-
-.animate-modal {
-  animation: modalAppear 0.5s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.animate-checkmark {
-  stroke-dasharray: 100;
-  animation: checkmarkDraw 0.8s ease-in-out forwards;
-}
-
-.animate-fade-in {
-  animation: fadeIn 0.2s ease-out;
-}
-
-.animate-popup {
-  animation: popup 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
-}
+/* Toasts in the house style */
+.Toastify__toast { @apply rounded-xl border border-line bg-paper font-sans text-sm text-ink shadow-card; }
+.Toastify__progress-bar { @apply bg-mint-500; }

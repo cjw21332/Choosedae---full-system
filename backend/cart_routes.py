@@ -6,6 +6,18 @@ import traceback
 
 
 cart_bp = Blueprint('cart', __name__)
+MAX_QTY = 99
+
+
+def parse_quantity(value):
+    """Return an int in 1..MAX_QTY, or None if invalid."""
+    if isinstance(value, bool):
+        return None
+    try:
+        qty = int(value)
+    except (TypeError, ValueError):
+        return None
+    return qty if 1 <= qty <= MAX_QTY and qty == value else None
 
 @cart_bp.route('/api/cart', methods=['GET', 'OPTIONS'])
 @jwt_required(optional=True)
@@ -56,10 +68,13 @@ def get_cart():
                 "quantity": item['quantity'],
                 "product": {
                     "id": str(item['product']['_id']),
-                    "name": item['product']['name'],
-                    "description": item['product']['description'],
-                    "price": item['product']['price'],
-                    "image": item['product']['image']
+                    "name": item['product'].get('name', ''),
+                    "description": item['product'].get('description', ''),
+                    "price": item['product'].get('price', 0),
+                    "image": item['product'].get('image', ''),
+                    "category": item['product'].get('category', ''),
+                    "stock": item['product'].get('stock', 0),
+                    "custom": item['product'].get('custom', False)
                 }
             })
 
@@ -75,11 +90,10 @@ def get_cart():
 def add_to_cart():
     try:
         user_id = get_jwt_identity()
-        data = request.get_json()
-        print("Incoming data:", data)
-
-        if not data or 'productId' not in data or 'quantity' not in data:
-            return jsonify({"error": "Product ID and quantity are required"}), 400
+        data = request.get_json(silent=True) or {}
+        quantity = parse_quantity(data.get('quantity'))
+        if 'productId' not in data or quantity is None:
+            return jsonify({"error": f"Product ID and a quantity between 1 and {MAX_QTY} are required"}), 400
 
         try:
             product_obj_id = ObjectId(data['productId'])
@@ -88,19 +102,27 @@ def add_to_cart():
 
         db = current_app.config['MONGO_DB']
 
-        # Validate product exists
         product = db.products.find_one({"_id": product_obj_id})
         if not product:
             return jsonify({"error": "Product not found"}), 404
+        if not product.get('custom') and product.get('stock', 0) <= 0:
+            return jsonify({"error": f"{product['name']} is out of stock"}), 400
 
-        # Update or create cart
+        # Increment if already in cart, otherwise push a new line.
+        bumped = db.cart.update_one(
+            {"userId": ObjectId(user_id), "items.productId": product_obj_id},
+            {"$inc": {"items.$.quantity": quantity}}
+        )
+        if bumped.matched_count:
+            return jsonify({"message": "Item added to cart"}), 200
+
         db.cart.update_one(
             {"userId": ObjectId(user_id)},
             {
                 "$push": {
                     "items": {
                         "productId": product_obj_id,
-                        "quantity": data['quantity']
+                        "quantity": quantity
                     }
                 }
             },
@@ -118,11 +140,11 @@ def add_to_cart():
 def update_cart():
     try:
         user_id = get_jwt_identity()
-        data = request.get_json()
-        
-        if not data or 'productId' not in data or 'quantity' not in data:
-            return jsonify({"error": "Product ID and quantity are required"}), 400
-            
+        data = request.get_json(silent=True) or {}
+        quantity = parse_quantity(data.get('quantity'))
+        if 'productId' not in data or quantity is None or not ObjectId.is_valid(str(data['productId'])):
+            return jsonify({"error": f"Product ID and a quantity between 1 and {MAX_QTY} are required"}), 400
+
         db = current_app.config['MONGO_DB']
         
         # Update quantity
@@ -133,14 +155,14 @@ def update_cart():
             },
             {
                 "$set": {
-                    "items.$.quantity": data['quantity']
+                    "items.$.quantity": quantity
                 }
             }
         )
         
-        if result.modified_count == 0:
+        if result.matched_count == 0:
             return jsonify({"error": "Item not found in cart"}), 404
-            
+
         return jsonify({"message": "Cart updated"}), 200
         
     except Exception as e:
@@ -154,7 +176,8 @@ def remove_from_cart(product_id):
         user_id = get_jwt_identity()
         db = current_app.config['MONGO_DB']
         
-        # Remove item from cart
+        if not ObjectId.is_valid(product_id):
+            return jsonify({"error": "Invalid product ID"}), 400
         result = db.cart.update_one(
             {"userId": ObjectId(user_id)},
             {

@@ -117,10 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
         }
       } else {
-        dispatch({
-          type: 'AUTH_ERROR',
-          payload: 'Please login to continue.',
-        });
+        dispatch({ type: 'LOGOUT' });
       }
     };
 
@@ -136,13 +133,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       
       // Return the appropriate redirect path based on user role
-      return res.data.user.role === 'admin' ? '/admin/products' : '/dashboard';
+      return res.data.user.role === 'admin' ? '/admin' : '/dashboard';
     } catch (error) {
-      const apiError = error as { response?: { data?: { message?: string } } };
-      dispatch({
-        type: 'AUTH_ERROR',
-        payload: apiError.response?.data?.message || 'Login failed. Please try again.',
-      });
+      dispatch({ type: 'AUTH_ERROR', payload: error instanceof Error ? error.message : 'Login failed' });
       throw error;
     }
   };
@@ -167,11 +160,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         payload: res.data,
       });
     } catch (error) {
-      const apiError = error as { response?: { data?: { message?: string } } };
-      dispatch({
-        type: 'AUTH_ERROR',
-        payload: apiError.response?.data?.message || 'Registration failed. Please try again.',
-      });
+      dispatch({ type: 'AUTH_ERROR', payload: error instanceof Error ? error.message : 'Registration failed' });
+      throw error; // callers must not show success on failure
     }
   };
 

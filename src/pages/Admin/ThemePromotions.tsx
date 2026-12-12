@@ -1,172 +1,139 @@
-import React, { useState } from 'react';
-import { Card, CardContent } from '../../components/ui/Card';
+import React, { useEffect, useState } from 'react';
+import { Plus } from 'lucide-react';
+import { toast } from 'react-toastify';
+import api from '../../utils/api';
+import { Promotion } from '../../types';
 import Button from '../../components/ui/Button';
-import { Upload, Plus, Pencil, Trash2 } from 'lucide-react';
+import Input from '../../components/ui/Input';
+import Modal, { ConfirmDialog } from '../../components/ui/Modal';
+import StatusBadge from '../../components/shop/StatusBadge';
+import { PageHeader } from './Layout';
 
-const mockPromotions = [
-  {
-    id: '1',
-    title: 'Summer Special',
-    description: 'Get 20% off on all fruit-flavored floats',
-    code: 'SUMMER20',
-    discount: 20,
-    type: 'percentage',
-    validUntil: '2024-05-31',
-    status: 'active'
-  },
-  {
-    id: '2',
-    title: 'Combo Deal',
-    description: 'Buy any float and get fries at 50% off',
-    code: 'COMBO50',
-    discount: 50,
-    type: 'percentage',
-    validUntil: '2024-04-30',
-    status: 'active'
-  }
-];
-
-const mockBanners = [
-  {
-    id: '1',
-    title: 'Summer Collection',
-    image: '/uploads/banners/summer.jpg',
-    status: 'active'
-  },
-  {
-    id: '2',
-    title: 'New Flavors',
-    image: '/uploads/banners/new-flavors.jpg',
-    status: 'inactive'
-  }
-];
+const inMonths = (n: number) => { const d = new Date(); d.setMonth(d.getMonth() + n); return d.toISOString().slice(0, 10); };
+const blank = { code: '', title: '', description: '', discount: '10', validUntil: inMonths(1), active: true };
 
 const ThemePromotions: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'banners' | 'promotions'>('banners');
+  const [promos, setPromos] = useState<Promotion[] | null>(null);
+  const [editing, setEditing] = useState<Promotion | null>(null);
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState(blank);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [toDelete, setToDelete] = useState<Promotion | null>(null);
+
+  const load = () => api.get('/admin/promotions').then((r) => setPromos(r.data)).catch((e) => toast.error(e.message));
+  useEffect(() => { load(); }, []);
+
+  const openForm = (p: Promotion | null) => {
+    setEditing(p);
+    setForm(p ? { code: p.code, title: p.title, description: p.description, discount: String(p.discount), validUntil: p.validUntil || inMonths(1), active: p.active } : blank);
+    setErrors({});
+    setOpen(true);
+  };
+
+  const expired = (p: Promotion) => !!p.validUntil && new Date(`${p.validUntil}T23:59:59`) < new Date();
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const er: Record<string, string> = {};
+    if (!/^[A-Z0-9]{3,20}$/.test(form.code)) er.code = '3–20 letters or numbers';
+    if (!form.title.trim()) er.title = 'Required';
+    const d = Number(form.discount);
+    if (!(d >= 1 && d <= 90)) er.discount = '1 to 90';
+    if (!form.validUntil) er.validUntil = 'Required';
+    setErrors(er);
+    if (Object.keys(er).length) return;
+    setSaving(true);
+    try {
+      const body = { ...form, discount: d, title: form.title.trim(), description: form.description.trim() };
+      if (editing) await api.put(`/admin/promotions/${editing.id}`, body);
+      else await api.post('/admin/promotions', body);
+      toast.success(editing ? 'Promotion updated' : 'Promotion created');
+      setOpen(false);
+      load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const toggle = async (p: Promotion) => {
+    try {
+      await api.put(`/admin/promotions/${p.id}`, { active: !p.active });
+      load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not update');
+    }
+  };
+
+  const remove = async () => {
+    if (!toDelete) return;
+    try {
+      await api.delete(`/admin/promotions/${toDelete.id}`);
+      toast.success('Promotion deleted');
+      load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not delete');
+    } finally {
+      setToDelete(null);
+    }
+  };
 
   return (
-    <div className="p-6">
-      <div className="max-w-7xl mx-auto">
-        <h1 className="text-2xl font-bold text-gray-900 mb-6">Theme & Promotions</h1>
+    <div>
+      <PageHeader title="Promotions" description="Codes customers can apply at checkout. Active codes are also shown on the customer home page." actions={<Button onClick={() => openForm(null)}><Plus className="h-4 w-4" /> New code</Button>} />
 
-        <div className="flex gap-4 mb-6">
-          <Button
-            variant={activeTab === 'banners' ? 'primary' : 'outline'}
-            onClick={() => setActiveTab('banners')}
-          >
-            Hero Banners
-          </Button>
-          <Button
-            variant={activeTab === 'promotions' ? 'primary' : 'outline'}
-            onClick={() => setActiveTab('promotions')}
-          >
-            Promotions
-          </Button>
+      {promos === null ? (
+        <div className="h-40 animate-pulse rounded-2xl bg-cream-deep" />
+      ) : promos.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-line p-10 text-center text-ink-muted">No promotions yet.</p>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2">
+          {promos.map((p) => (
+            <article key={p.id} className="panel flex flex-col p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="price text-lg font-medium tracking-wide">{p.code}</p>
+                  <p className="mt-0.5 font-medium">{p.title}</p>
+                </div>
+                <p className="font-display text-3xl font-semibold">{p.discount}%</p>
+              </div>
+              {p.description && <p className="mt-2 text-sm text-ink-soft">{p.description}</p>}
+              <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                <StatusBadge status={expired(p) ? 'inactive' : p.active ? 'active' : 'inactive'} />
+                <span>{expired(p) ? 'Expired' : 'Until'} {p.validUntil && new Date(`${p.validUntil}T00:00:00`).toLocaleDateString('en-PH', { dateStyle: 'medium' })}</span>
+                <span>· used {p.timesUsed ?? 0}×</span>
+              </div>
+              <div className="mt-5 flex gap-2 border-t border-line pt-4">
+                <Button size="sm" variant="outline" onClick={() => toggle(p)}>{p.active ? 'Pause' : 'Activate'}</Button>
+                <Button size="sm" variant="ghost" onClick={() => openForm(p)}>Edit</Button>
+                <Button size="sm" variant="ghost" className="ml-auto text-berry-700" onClick={() => setToDelete(p)}>Delete</Button>
+              </div>
+            </article>
+          ))}
         </div>
+      )}
 
-        {activeTab === 'banners' && (
-          <>
-            <div className="mb-6">
-              <Button variant="primary">
-                <Upload className="w-5 h-5 mr-2" />
-                Upload New Banner
-              </Button>
-            </div>
+      <Modal
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        title={editing ? `Edit ${editing.code}` : 'New promo code'}
+        footer={<><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" form="promo-form" isLoading={saving}>{editing ? 'Save' : 'Create'}</Button></>}
+      >
+        <form id="promo-form" onSubmit={submit} noValidate className="space-y-4">
+          <div className="grid grid-cols-[1fr_7rem] gap-3">
+            <Input label="Code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '') })} error={errors.code} className="price uppercase" required />
+            <Input label="Discount %" type="number" min={1} max={90} value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} error={errors.discount} required />
+          </div>
+          <Input label="Title" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} error={errors.title} placeholder="e.g. Rainy day special" required />
+          <Input label="Description" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} hint="Optional, shown to customers" />
+          <Input label="Valid until" type="date" min={new Date().toISOString().slice(0, 10)} value={form.validUntil} onChange={(e) => setForm({ ...form, validUntil: e.target.value })} error={errors.validUntil} required />
+          <label className="flex items-center gap-3 text-sm"><input type="checkbox" checked={form.active} onChange={(e) => setForm({ ...form, active: e.target.checked })} className="h-4 w-4 accent-ink" /> Active</label>
+        </form>
+      </Modal>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {mockBanners.map((banner) => (
-                <Card key={banner.id}>
-                  <div className="aspect-video relative">
-                    <img
-                      src={`http://localhost:5000${banner.image}`}
-                      alt={banner.title}
-                      className="w-full h-full object-cover rounded-t-lg"
-                    />
-                    <div className="absolute top-4 right-4 flex gap-2">
-                      <Button variant="outline" size="sm" className="bg-white">
-                        <Pencil className="h-4 w-4" />
-                      </Button>
-                      <Button variant="outline" size="sm" className="bg-white text-red-600">
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                  <CardContent className="p-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-lg font-semibold text-gray-900">
-                        {banner.title}
-                      </h3>
-                      <span className={`px-2 py-1 text-xs font-medium rounded-full ${
-                        banner.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
-                      }`}>
-                        {banner.status}
-                      </span>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </>
-        )}
-
-        {activeTab === 'promotions' && (
-          <>
-            <div className="mb-6">
-              <Button variant="primary">
-                <Plus className="w-5 h-5 mr-2" />
-                Create Promotion
-              </Button>
-            </div>
-
-            <div className="space-y-4">
-              {mockPromotions.map((promo) => (
-                <Card key={promo.id}>
-                  <CardContent className="p-6">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <div className="flex items-center gap-2 mb-2">
-                          <h3 className="text-lg font-semibold text-gray-900">
-                            {promo.title}
-                          </h3>
-                          <span className={`px-2 py-1 text-xs font-medium rounded-full ${
-                            promo.status === 'active' ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'
-                          }`}>
-                            {promo.status}
-                          </span>
-                        </div>
-                        <p className="text-sm text-gray-600 mb-4">
-                          {promo.description}
-                        </p>
-                        <div className="flex items-center gap-4 text-sm">
-                          <div className="bg-gray-100 px-3 py-1 rounded-full">
-                            Code: <span className="font-mono font-medium">{promo.code}</span>
-                          </div>
-                          <div>
-                            Discount: {promo.discount}%
-                          </div>
-                          <div>
-                            Valid until: {new Date(promo.validUntil).toLocaleDateString()}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="flex gap-2">
-                        <Button variant="outline" size="sm">
-                          <Pencil className="h-4 w-4 mr-1" />
-                          Edit
-                        </Button>
-                        <Button variant="outline" size="sm" className="text-red-600">
-                          <Trash2 className="h-4 w-4 mr-1" />
-                          Delete
-                        </Button>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
+      <ConfirmDialog isOpen={!!toDelete} title={`Delete ${toDelete?.code}?`} message="Customers will no longer be able to use this code. Past orders keep their discount." confirmText="Delete" tone="danger" onConfirm={remove} onCancel={() => setToDelete(null)} />
     </div>
   );
 };

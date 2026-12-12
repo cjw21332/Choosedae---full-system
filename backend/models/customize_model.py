@@ -20,9 +20,8 @@ def serialize_option(option) -> dict:
         "name": option.get("name"),
         "description": option.get("description", ""),
         "price": option.get("price"),
-        "image": option.get("image"),
+        "image": option.get("image") or "",
+        "emoji": option.get("emoji", ""),
         "category": option.get("category", ""),
         "available": option.get("available", True),
-        "createdAt": option.get("createdAt").isoformat() if option.get("createdAt") else None,
-        "updatedAt": option.get("updatedAt").isoformat() if option.get("updatedAt") else None
     }

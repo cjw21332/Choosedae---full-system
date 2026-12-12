@@ -1,297 +1,145 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Card, CardContent } from '../../components/ui/Card';
+import { AlertCircle, ArrowLeft } from 'lucide-react';
+import { toast } from 'react-toastify';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
-import { IceCream, Eye, EyeOff } from 'lucide-react';
+import AuthShell from '../../components/layout/AuthShell';
+import PasswordInput from './PasswordInput';
 import api from '../../utils/api';
-import SuccessModal from '../../components/ui/SuccessModal';
-import { toast } from 'react-toastify';
+
+type Step = 'email' | 'code' | 'password';
+const RESEND_SECONDS = 60;
 
 const ForgotPassword: React.FC = () => {
-  const [email, setEmail] = useState('');
-  const [otp, setOtp] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const [step, setStep] = useState<'email' | 'otp' | 'password'>('email');
-  const [isLoading, setIsLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [timer, setTimer] = useState(60);
-  const [canResend, setCanResend] = useState(false);
-  const [resetToken, setResetToken] = useState('');
   const navigate = useNavigate();
+  const [step, setStep] = useState<Step>('email');
+  const [email, setEmail] = useState('');
+  const [code, setCode] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [error, setError] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval>;
-    if (timer > 0 && !canResend) {
-      interval = setInterval(() => {
-        setTimer((prev) => prev - 1);
-      }, 1000);
-    } else if (timer === 0) {
-      setCanResend(true);
-    }
-    return () => clearInterval(interval);
-  }, [timer, canResend]);
+    if (cooldown <= 0) return;
+    const t = setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(t);
+  }, [cooldown]);
 
-  const handleEmailSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!email) {
-      setError('Email is required');
-      return;
-    }
-    if (!/\S+@\S+\.\S+/.test(email)) {
-      setError('Invalid email format');
-      return;
-    }
-    
-    setIsLoading(true);
+  const run = async (fn: () => Promise<void>) => {
     setError('');
-    
+    setIsLoading(true);
     try {
-      await api.post('/auth/forgot-password', { email });
-      setStep('otp');
-      setTimer(60);
-      setCanResend(false);
-      toast.success('OTP sent to your email');
-    } catch {
-      setError('Failed to send OTP. Please try again.');
-      toast.error('Failed to send OTP');
+      await fn();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleOTPSubmit = async (e: React.FormEvent) => {
+  const sendCode = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!/^\S+@\S+\.\S+$/.test(email.trim())) return setError('Enter the email you signed up with');
+    run(async () => {
+      await api.post('/auth/forgot-password', { email: email.trim() });
+      setStep('code');
+      setCode('');
+      setCooldown(RESEND_SECONDS);
+    });
+  };
+
+  const verifyCode = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!otp) {
-      setError('OTP is required');
-      return;
-    }
-
-    setIsLoading(true);
-    setError('');
-
-    try {
-      const response = await api.post('/auth/verify-otp', { email, otp });
-      setResetToken(response.data.token);
+    if (!/^\d{6}$/.test(code)) return setError('The code is 6 digits');
+    run(async () => {
+      const res = await api.post('/auth/verify-otp', { email: email.trim(), otp: code });
+      setResetToken(res.data.token);
       setStep('password');
-      toast.success('OTP verified successfully');
-    } catch {
-      setError('Invalid OTP. Please try again.');
-      toast.error('Invalid OTP');
-    } finally {
-      setIsLoading(false);
-    }
+    });
   };
 
-  const handlePasswordSubmit = async (e: React.FormEvent) => {
+  const savePassword = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPassword.length < 8) {
-      setError('Password must be at least 8 characters long');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
-    setIsLoading(true);
-    setError('');
-
-    try {
-      await api.post('/auth/reset-password', 
-        { password: newPassword },
-        { headers: { Authorization: `Bearer ${resetToken}` }}
-      );
-      setShowSuccessModal(true);
-      toast.success('Password reset successful');
-    } catch {
-      setError('Failed to update password. Please try again.');
-      toast.error('Failed to reset password');
-    } finally {
-      setIsLoading(false);
-    }
+    if (password.length < 8) return setError('Use at least 8 characters');
+    if (password !== confirm) return setError('Passwords don’t match');
+    run(async () => {
+      await api.post('/auth/reset-password', { password }, { headers: { Authorization: `Bearer ${resetToken}` } });
+      toast.success('Password updated. Sign in with your new password.');
+      navigate('/login', { replace: true });
+    });
   };
 
-  const handleResendOTP = async () => {
-    setIsLoading(true);
-    setError('');
-    
-    try {
-      await api.post('/auth/forgot-password', { email });
-      setTimer(60);
-      setCanResend(false);
-      toast.success('OTP resent successfully');
-    } catch {
-      setError('Failed to resend OTP. Please try again.');
-      toast.error('Failed to resend OTP');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleSuccessModalClose = () => {
-    setShowSuccessModal(false);
-    navigate('/login');
+  const titles: Record<Step, [string, React.ReactNode]> = {
+    email: ['Reset your password', 'We’ll email you a 6-digit code.'],
+    code: ['Check your email', <>We sent a code to <strong className="font-medium text-ink">{email}</strong>. It expires in 5 minutes.</>],
+    password: ['Choose a new password', 'Make it at least 8 characters.'],
   };
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
-      <div className="max-w-md w-full space-y-8">
-        <div className="text-center">
-          <Link to="/" className="inline-flex items-center">
-            <IceCream className="h-12 w-12 text-pastelPink" />
-            <span className="ml-2 text-3xl font-bold bg-gradient-to-r from-pastelBlue to-pastelPink bg-clip-text text-transparent">
-              Choosedae
-            </span>
-          </Link>
-          <h2 className="mt-6 text-3xl font-extrabold text-gray-900">Reset your password</h2>
-          <p className="mt-2 text-sm text-gray-600">
-            {step === 'email' && "Enter your email and we'll send you an OTP"}
-            {step === 'otp' && 'Enter the OTP sent to your email'}
-            {step === 'password' && 'Create your new password'}
-          </p>
+    <AuthShell title={titles[step][0]} subtitle={titles[step][1]}>
+      <ol className="mb-6 flex gap-1.5" aria-label="Progress">
+        {(['email', 'code', 'password'] as Step[]).map((s, i) => (
+          <li key={s} className={`h-1 flex-1 rounded-full ${['email', 'code', 'password'].indexOf(step) >= i ? 'bg-ink' : 'bg-line'}`} />
+        ))}
+      </ol>
+
+      {error && (
+        <div role="alert" className="mb-5 flex items-start gap-2.5 rounded-xl border border-berry-200 bg-berry-50 px-4 py-3 text-sm text-berry-800">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
         </div>
+      )}
 
-        <Card>
-          <CardContent className="pt-6">
-            {error && (
-              <div className="mb-4 p-3 bg-red-50 text-red-500 rounded-lg text-sm">
-                {error}
-              </div>
+      {step === 'email' && (
+        <form onSubmit={sendCode} noValidate className="space-y-5">
+          <Input label="Email" type="email" autoComplete="email" autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+          <Button type="submit" size="lg" fullWidth isLoading={isLoading}>Send code</Button>
+        </form>
+      )}
+
+      {step === 'code' && (
+        <form onSubmit={verifyCode} noValidate className="space-y-5">
+          <div>
+            <label htmlFor="otp" className="label">6-digit code</label>
+            <input
+              id="otp"
+              autoFocus
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              className="field price text-center text-2xl tracking-[0.6em]"
+              placeholder="••••••"
+            />
+          </div>
+          <Button type="submit" size="lg" fullWidth isLoading={isLoading} disabled={code.length !== 6}>Verify code</Button>
+          <p className="text-center text-sm text-ink-muted">
+            Didn’t get it?{' '}
+            {cooldown > 0 ? (
+              <span className="price">Resend in {cooldown}s</span>
+            ) : (
+              <button type="button" onClick={() => sendCode()} className="font-medium text-ink underline underline-offset-4">Send a new code</button>
             )}
+          </p>
+        </form>
+      )}
 
-            {step === 'email' && (
-              <form onSubmit={handleEmailSubmit} className="space-y-6">
-                <Input
-                  label="Email Address"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="your@email.com"
-                  error={error}
-                  required
-                />
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  isLoading={isLoading}
-                >
-                  Send OTP
-                </Button>
-              </form>
-            )}
+      {step === 'password' && (
+        <form onSubmit={savePassword} noValidate className="space-y-5">
+          <PasswordInput label="New password" autoComplete="new-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput label="Confirm new password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+          <Button type="submit" size="lg" fullWidth isLoading={isLoading}>Update password</Button>
+        </form>
+      )}
 
-            {step === 'otp' && (
-              <form onSubmit={handleOTPSubmit} className="space-y-6">
-                <Input
-                  label="Enter OTP"
-                  type="text"
-                  value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="Enter 6-digit OTP"
-                  error={error}
-                  required
-                />
-                <p className="text-sm text-gray-600">
-                  {canResend ? (
-                    <button
-                      type="button"
-                      onClick={handleResendOTP}
-                      className="text-pastelBlue hover:text-blue-600"
-                      disabled={isLoading}
-                    >
-                      Resend OTP
-                    </button>
-                  ) : (
-                    `Resend OTP in ${timer} seconds`
-                  )}
-                </p>
-                <Button 
-                  type="submit" 
-                  variant="primary" 
-                  size="lg" 
-                  fullWidth
-                  isLoading={isLoading}
-                >
-                  Verify OTP
-                </Button>
-              </form>
-            )}
-
-            {step === 'password' && (
-              <form onSubmit={handlePasswordSubmit} className="space-y-6">
-                <div className="relative">
-                  <Input
-                    label="New Password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="••••••••"
-                    error={error}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-2 top-9 text-gray-400 hover:text-gray-600"
-                  >
-                    {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <Input
-                    label="Confirm New Password"
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="••••••••"
-                    error={error}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute right-2 top-9 text-gray-400 hover:text-gray-600"
-                  >
-                    {showConfirmPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-                  </button>
-                </div>
-
-                <Button 
-                  type="submit" 
-                  variant="primary" 
-                  size="lg" 
-                  fullWidth
-                  isLoading={isLoading}
-                >
-                  Reset Password
-                </Button>
-              </form>
-            )}
-
-            <div className="mt-6 text-center">
-              <Link to="/login" className="text-sm font-medium text-pastelBlue hover:text-blue-500">
-                Back to login
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <SuccessModal
-        isOpen={showSuccessModal}
-        onClose={handleSuccessModalClose}
-        title="Password Reset Successful"
-        message="Your password has been successfully reset. You can now log in with your new password."
-      />
-    </div>
+      <Link to="/login" className="mt-8 inline-flex items-center gap-1.5 text-sm text-ink-soft hover:text-ink">
+        <ArrowLeft className="h-4 w-4" /> Back to sign in
+      </Link>
+    </AuthShell>
   );
 };
 

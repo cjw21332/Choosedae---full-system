@@ -5,36 +5,20 @@ interface CardProps {
   className?: string;
 }
 
-const Card: React.FC<CardProps> = ({ children, className = '' }) => {
-  return (
-    <div className={`bg-white rounded-lg shadow-md overflow-hidden ${className}`}>
-      {children}
-    </div>
-  );
-};
+const Card: React.FC<CardProps> = ({ children, className = '' }) => (
+  <div className={`overflow-hidden rounded-2xl border border-line bg-paper ${className}`}>{children}</div>
+);
 
-const CardHeader: React.FC<CardProps> = ({ children, className = '' }) => {
-  return (
-    <div className={`p-4 border-b ${className}`}>
-      {children}
-    </div>
-  );
-};
+const CardHeader: React.FC<CardProps> = ({ children, className = '' }) => (
+  <div className={`border-b border-line px-5 py-4 ${className}`}>{children}</div>
+);
 
-const CardContent: React.FC<CardProps> = ({ children, className = '' }) => {
-  return (
-    <div className={`p-4 ${className}`}>
-      {children}
-    </div>
-  );
-};
+const CardContent: React.FC<CardProps> = ({ children, className = '' }) => (
+  <div className={`p-5 ${className}`}>{children}</div>
+);
 
-const CardFooter: React.FC<CardProps> = ({ children, className = '' }) => {
-  return (
-    <div className={`p-4 border-t ${className}`}>
-      {children}
-    </div>
-  );
-};
+const CardFooter: React.FC<CardProps> = ({ children, className = '' }) => (
+  <div className={`border-t border-line px-5 py-4 ${className}`}>{children}</div>
+);
 
 export { Card, CardHeader, CardContent, CardFooter };

@@ -1,172 +1,146 @@
-import React, { useEffect } from 'react';
-import { Card, CardContent } from '../../components/ui/Card';
-import Button from '../../components/ui/Button';
-import { Clock, Package, CheckCircle, XCircle, Loader } from 'lucide-react';
-import useOrderStore, { Order } from '../../stores/orderStore';
+import React, { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ChevronRight } from 'lucide-react';
 import { toast } from 'react-toastify';
-import { useNavigate } from 'react-router-dom';
+import Button from '../../components/ui/Button';
+import { ConfirmDialog } from '../../components/ui/Modal';
+import StatusBadge from '../../components/shop/StatusBadge';
+import useOrderStore, { Order } from '../../stores/orderStore';
+import useCartStore from '../../stores/cartStore';
+import { formatPeso, getImageUrl, imageFallback } from '../../utils/api';
 
-interface OrderItem {
-  name: string;
-  quantity: number;
-  price: number;
-}
+const FILTERS = ['all', 'pending', 'processing', 'delivered', 'cancelled'] as const;
+const FILTER_LABEL: Record<string, string> = { all: 'All', pending: 'Pending', processing: 'Preparing', delivered: 'Completed', cancelled: 'Cancelled' };
 
 const Orders: React.FC = () => {
   const navigate = useNavigate();
-  const { orders, isLoading, error, fetchOrders } = useOrderStore();
+  const { orders, isLoading, error, fetchOrders, cancelOrder } = useOrderStore();
+  const { addToCart } = useCartStore();
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>('all');
+  const [toCancel, setToCancel] = useState<Order | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     fetchOrders();
   }, [fetchOrders]);
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return <Clock className="w-5 h-5 text-yellow-500" />;
-      case 'processing':
-        return <Package className="w-5 h-5 text-blue-500" />;
-      case 'delivered':
-        return <CheckCircle className="w-5 h-5 text-green-500" />;
-      case 'cancelled':
-        return <XCircle className="w-5 h-5 text-red-500" />;
-      default:
-        return null;
+  const reorder = async (order: Order) => {
+    const regular = order.items.filter((i) => !i.custom);
+    if (regular.length === 0) {
+      toast.info('Custom sundaes can’t be re-added. Build a new one!');
+      navigate('/dashboard/customize');
+      return;
     }
+    setBusy(true);
+    let failed = 0;
+    for (const item of regular) {
+      try {
+        await addToCart(item.productId, item.quantity);
+      } catch {
+        failed++;
+      }
+    }
+    setBusy(false);
+    if (failed) toast.warn(`${failed} item(s) are no longer available`);
+    if (failed < regular.length) navigate('/dashboard/cart');
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'pending':
-        return 'bg-yellow-100 text-yellow-800';
-      case 'processing':
-        return 'bg-blue-100 text-blue-800';
-      case 'delivered':
-        return 'bg-green-100 text-green-800';
-      case 'cancelled':
-        return 'bg-red-100 text-red-800';
-      default:
-        return 'bg-gray-100 text-gray-800';
-    }
-  };
-
-  const handleReorder = async (order: Order) => {
+  const confirmCancel = async () => {
+    if (!toCancel) return;
+    setBusy(true);
     try {
-      const orderData = {
-        items: order.items.map(item => ({
-          productId: item.productId,
-          quantity: item.quantity
-        })),
-        shippingAddress: order.shippingAddress,
-        paymentMethod: 'card',
-        deliveryPreference: order.deliveryPreference,
-        specialInstructions: order.specialInstructions
-      };
-      
-      await useOrderStore.getState().createOrder(orderData);
-      toast.success('Order placed successfully!');
+      await cancelOrder(toCancel.orderId);
+      toast.success('Order cancelled');
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Failed to place order';
-      toast.error(errorMessage);
+      toast.error(err instanceof Error ? err.message : 'Could not cancel');
+    } finally {
+      setBusy(false);
+      setToCancel(null);
     }
   };
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader className="w-8 h-8 animate-spin text-pastelBlue" />
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="p-6 text-center">
-        <p className="text-red-500 mb-4">{error}</p>
-        <Button variant="primary" onClick={() => fetchOrders()}>
-          Retry
-        </Button>
-      </div>
-    );
-  }
+  const shown = orders.filter((o) => filter === 'all' || o.status === filter);
 
   return (
-    <div className="p-6">
-      <div className="max-w-4xl mx-auto">
-        <h1 className="text-2xl font-bold text-gray-900 mb-8">Order History</h1>
+    <div className="mx-auto max-w-4xl px-4 pb-24 pt-10 sm:px-6">
+      <h1 className="text-4xl font-semibold">Your orders</h1>
 
-        {orders.length === 0 ? (
-          <div className="text-center py-12">
-            <h2 className="text-xl font-medium text-gray-900 mb-4">No orders yet</h2>
-            <p className="text-gray-600 mb-8">Start ordering your favorite treats!</p>
-            <Button variant="primary" size="lg" onClick={() => window.location.href = '/dashboard/menu'}>
-              Browse Menu
-            </Button>
-          </div>
-        ) : (
-          <div className="space-y-6">
-            {orders.map((order: Order) => (
-              <Card key={order.id}>
-                <CardContent className="p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <div>
-                      <h2 className="text-lg font-semibold text-gray-900">
-                        Order #{order.orderId}
-                      </h2>
-                      <p className="text-sm text-gray-600">
-                        Placed on {new Date(order.createdAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {getStatusIcon(order.status)}
-                      <span className={`px-3 py-1 rounded-full text-sm font-medium ${getStatusColor(order.status)}`}>
-                        {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
-                      </span>
-                    </div>
-                  </div>
+      <nav className="-mx-4 mt-6 flex gap-1 overflow-x-auto px-4" aria-label="Filter orders">
+        {FILTERS.map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            aria-pressed={filter === f}
+            className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium ${filter === f ? 'bg-ink text-cream' : 'text-ink-soft hover:bg-ink/5'}`}
+          >
+            {FILTER_LABEL[f]}
+          </button>
+        ))}
+      </nav>
 
-                  <div className="border-t border-b py-4 mb-4">
-                    {order.items.map((item: OrderItem, index: number) => (
-                      <div key={index} className="flex justify-between items-center mb-2">
-                        <div>
-                          <p className="font-medium text-gray-900">
-                            {item.name} <span className="text-gray-600">x{item.quantity}</span>
-                          </p>
-                        </div>
-                        <p className="text-gray-900">₱{item.price * item.quantity}</p>
-                      </div>
-                    ))}
-                  </div>
+      {isLoading && orders.length === 0 ? (
+        <div className="mt-6 space-y-3">{[0, 1, 2].map((i) => <div key={i} className="h-36 animate-pulse rounded-2xl bg-cream-deep" />)}</div>
+      ) : error ? (
+        <div className="mt-16 text-center">
+          <p className="text-ink-soft">{error}</p>
+          <Button className="mt-4" variant="outline" onClick={fetchOrders}>Try again</Button>
+        </div>
+      ) : shown.length === 0 ? (
+        <div className="mt-16 text-center">
+          <p className="font-display text-2xl">{orders.length ? `No ${FILTER_LABEL[filter].toLowerCase()} orders` : 'No orders yet'}</p>
+          <p className="mt-1 text-ink-muted">When you place an order it will show up here.</p>
+          {!orders.length && <Link to="/dashboard/menu"><Button className="mt-6">Browse menu</Button></Link>}
+        </div>
+      ) : (
+        <ul className="mt-6 space-y-4">
+          {shown.map((order) => (
+            <li key={order.orderId} className="panel">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+                <div className="flex items-center gap-3">
+                  <span className="price text-sm font-medium">#{order.orderId.slice(-6).toUpperCase()}</span>
+                  <StatusBadge status={order.status} />
+                </div>
+                <span className="text-sm text-ink-muted">
+                  {new Date(order.createdAt).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' })} · {order.deliveryPreference === 'pickup' ? 'Pickup' : 'Delivery'}
+                </span>
+              </div>
+              <div className="flex items-center gap-4 px-5 py-4">
+                <div className="flex -space-x-3">
+                  {order.items.slice(0, 4).map((item, i) => (
+                    <img key={i} src={getImageUrl(item.image)} alt="" onError={imageFallback} className="h-12 w-12 rounded-full border-2 border-paper object-cover" />
+                  ))}
+                </div>
+                <p className="min-w-0 flex-1 truncate text-sm text-ink-soft">
+                  {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                </p>
+                <span className="price font-medium">{formatPeso(order.total)}</span>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2 border-t border-line px-5 py-3">
+                {order.status === 'pending' && (
+                  <Button size="sm" variant="ghost" className="text-berry-700" onClick={() => setToCancel(order)}>Cancel order</Button>
+                )}
+                {(order.status === 'delivered' || order.status === 'cancelled') && (
+                  <Button size="sm" variant="outline" onClick={() => reorder(order)} disabled={busy}>Order again</Button>
+                )}
+                <Link to={`/receipt/${order.orderId}`}>
+                  <Button size="sm" variant="outline">Receipt <ChevronRight className="h-3.5 w-3.5" /></Button>
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
 
-                  <div className="flex items-center justify-between">
-                    <div className="text-gray-900">
-                      <span className="font-medium">Total:</span> ₱{order.total}
-                    </div>
-                    <div className="flex gap-3">
-                      <Button 
-                        variant="outline" 
-                        size="sm"
-                        onClick={() => navigate(`/receipt/${order.orderId}`)}
-                      >
-                        View Receipt
-                      </Button>
-                      {order.status === 'delivered' && (
-                        <Button 
-                          variant="primary" 
-                          size="sm"
-                          onClick={() => handleReorder(order)}
-                        >
-                          Reorder
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
-          </div>
-        )}
-      </div>
+      <ConfirmDialog
+        isOpen={!!toCancel}
+        title="Cancel this order?"
+        message="We haven’t started on it yet, so you won’t be charged. This can’t be undone."
+        confirmText="Cancel order"
+        tone="danger"
+        isLoading={busy}
+        onConfirm={confirmCancel}
+        onCancel={() => setToCancel(null)}
+      />
     </div>
   );
 };

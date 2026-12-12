@@ -1,307 +1,179 @@
-import React, { useState, useEffect } from 'react';
-import { Card, CardContent } from '../../components/ui/Card';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Tooltip } from 'chart.js';
+import { Bar } from 'react-chartjs-2';
+import api, { formatPeso } from '../../utils/api';
+import type { Order } from '../../stores/orderStore';
+import { Product } from '../../types';
+import { PageHeader, Segmented } from './Layout';
+import StatusBadge from '../../components/shop/StatusBadge';
 import Button from '../../components/ui/Button';
-import { 
-  TrendingUp, 
-  DollarSign, 
-  ShoppingCart, 
-  Users, 
-  Loader, 
-  RefreshCw 
-} from 'lucide-react';
-import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-} from 'chart.js';
-import { Line } from 'react-chartjs-2';
-import useOrderStore from '../../stores/orderStore';
-import { toast } from 'react-toastify';
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-);
+ChartJS.register(CategoryScale, LinearScale, BarElement, Tooltip);
+
+type Range = '7' | '14' | '30';
+const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
 
 const SalesAnalytics: React.FC = () => {
-  const [timeframe, setTimeframe] = useState<'daily' | 'weekly' | 'monthly'>('daily');
-  const { orders, isLoading, error, fetchOrders } = useOrderStore();
+  const [orders, setOrders] = useState<Order[] | null>(null);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [error, setError] = useState('');
+  const [range, setRange] = useState<Range>('7');
 
+  const load = () => {
+    setError('');
+    Promise.all([api.get('/orders'), api.get('/products')])
+      .then(([o, p]) => { setOrders(o.data); setProducts(p.data); })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load data'));
+  };
   useEffect(() => {
-    fetchOrders();
-  }, [fetchOrders]);
+    load();
+  }, []);
 
-  const getChartData = () => {
-    const today = new Date();
-    const dates = Array.from({ length: 7 }, (_, i) => {
-      const date = new Date(today);
-      date.setDate(date.getDate() - i);
-      return date;
-    }).reverse();
+  const stats = useMemo(() => {
+    if (!orders) return null;
+    const days = Number(range);
+    const since = new Date();
+    since.setHours(0, 0, 0, 0);
+    since.setDate(since.getDate() - (days - 1));
+    const inRange = orders.filter((o) => new Date(o.createdAt) >= since);
+    const billable = inRange.filter((o) => o.status !== 'cancelled');
+    const revenue = billable.reduce((s, o) => s + o.total, 0);
 
-    const dailyRevenue = dates.map(date => {
-      const dayOrders = orders.filter(order => {
-        const orderDate = new Date(order.createdAt);
-        return orderDate.toDateString() === date.toDateString();
-      });
-      return dayOrders.reduce((sum, order) => sum + order.total, 0);
+    const buckets = Array.from({ length: days }, (_, i) => {
+      const d = new Date(since);
+      d.setDate(d.getDate() + i);
+      return { key: dayKey(d), label: d.toLocaleDateString('en-PH', days > 7 ? { month: 'short', day: 'numeric' } : { weekday: 'short' }), total: 0 };
+    });
+    const index = new Map(buckets.map((b, i) => [b.key, i]));
+    billable.forEach((o) => {
+      const i = index.get(dayKey(new Date(o.createdAt)));
+      if (i !== undefined) buckets[i].total += o.total;
     });
 
-    return {
-      labels: dates.map(date => date.toLocaleDateString('en-US', { weekday: 'short' })),
-      datasets: [
-        {
-          label: 'Revenue',
-          data: dailyRevenue,
-          fill: true,
-          backgroundColor: 'rgba(160, 216, 239, 0.2)',
-          borderColor: 'rgba(160, 216, 239, 1)',
-          tension: 0.4,
-          pointRadius: 4,
-          pointBackgroundColor: 'rgba(160, 216, 239, 1)',
-          pointBorderColor: '#fff',
-          pointBorderWidth: 2,
-        },
-      ],
-    };
-  };
+    const top = new Map<string, { name: string; qty: number; revenue: number }>();
+    billable.forEach((o) => o.items.forEach((it) => {
+      const key = it.custom ? 'Custom Sundae' : it.name;
+      const cur = top.get(key) || { name: key, qty: 0, revenue: 0 };
+      cur.qty += it.quantity;
+      cur.revenue += it.price * it.quantity;
+      top.set(key, cur);
+    }));
 
-  const chartOptions = {
-    responsive: true,
-    maintainAspectRatio: false,
-    plugins: {
-      legend: {
-        display: false,
-      },
-      tooltip: {
-        callbacks: {
-          label: (context: any) => `₱${context.parsed.y.toLocaleString()}`,
-        },
-      },
-    },
-    scales: {
-      y: {
-        beginAtZero: true,
-        ticks: {
-          callback: (value: number) => `₱${value.toLocaleString()}`,
-        },
-      },
-    },
-  };
-
-  const calculateStats = () => {
-    const totalRevenue = orders.reduce((sum, order) => sum + order.total, 0);
-    const totalOrders = orders.length;
-    const uniqueCustomers = new Set(orders.map(order => order.customerEmail)).size;
-
-    const ordersByStatus = orders.reduce((acc: { [key: string]: number }, order) => {
-      acc[order.status] = (acc[order.status] || 0) + 1;
-      return acc;
-    }, {
-      pending: 0,
-      processing: 0,
-      delivered: 0,
-      cancelled: 0
-    });
+    const byStatus = { pending: 0, processing: 0, delivered: 0, cancelled: 0 } as Record<string, number>;
+    inRange.forEach((o) => (byStatus[o.status] = (byStatus[o.status] || 0) + 1));
 
     return {
-      totalRevenue,
-      totalOrders,
-      uniqueCustomers,
-      ordersByStatus
+      revenue,
+      count: billable.length,
+      aov: billable.length ? revenue / billable.length : 0,
+      customers: new Set(billable.map((o) => o.customerEmail || o.userId)).size,
+      buckets,
+      top: [...top.values()].sort((a, b) => b.qty - a.qty).slice(0, 5),
+      byStatus,
+      open: orders.filter((o) => o.status === 'pending' || o.status === 'processing').length,
     };
-  };
+  }, [orders, range]);
 
-  const stats = calculateStats();
-
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader className="w-8 h-8 animate-spin text-pastelBlue" />
-      </div>
-    );
-  }
+  const lowStock = products.filter((p) => (p.stock ?? 0) <= 5).sort((a, b) => (a.stock ?? 0) - (b.stock ?? 0));
 
   if (error) {
-    return (
-      <div className="p-6 text-center">
-        <p className="text-red-500 mb-4">{error}</p>
-        <Button variant="primary" onClick={fetchOrders}>
-          <RefreshCw className="w-4 h-4 mr-2" />
-          Retry
-        </Button>
-      </div>
-    );
+    return <div className="py-24 text-center"><p className="text-ink-soft">{error}</p><Button className="mt-4" variant="outline" onClick={load}>Try again</Button></div>;
   }
 
   return (
-    <div className="p-6 max-w-[1600px] mx-auto">
-      <div className="flex justify-between items-center mb-8">
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900 mb-2">Sales Analytics</h1>
-          <p className="text-gray-600">Track your business performance</p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            variant={timeframe === 'daily' ? 'primary' : 'outline'}
-            onClick={() => setTimeframe('daily')}
-          >
-            Daily
-          </Button>
-          <Button
-            variant={timeframe === 'weekly' ? 'primary' : 'outline'}
-            onClick={() => setTimeframe('weekly')}
-          >
-            Weekly
-          </Button>
-          <Button
-            variant={timeframe === 'monthly' ? 'primary' : 'outline'}
-            onClick={() => setTimeframe('monthly')}
-          >
-            Monthly
-          </Button>
-        </div>
+    <div>
+      <PageHeader
+        title="Overview"
+        description={stats ? `${stats.open} open order${stats.open === 1 ? '' : 's'} right now` : 'Loading…'}
+        actions={<Segmented<Range> value={range} onChange={setRange} options={[{ value: '7', label: '7 days' }, { value: '14', label: '14 days' }, { value: '30', label: '30 days' }]} />}
+      />
+
+      <dl className="grid grid-cols-2 overflow-hidden rounded-2xl border border-line bg-paper lg:grid-cols-4">
+        {[
+          ['Revenue', stats ? formatPeso(stats.revenue) : '—'],
+          ['Orders', stats ? String(stats.count) : '—'],
+          ['Average order', stats ? formatPeso(stats.aov) : '—'],
+          ['Customers', stats ? String(stats.customers) : '—'],
+        ].map(([label, value], i) => (
+          <div key={label} className={`p-5 ${i % 2 ? 'border-l border-line' : ''} ${i >= 2 ? 'border-t border-line lg:border-t-0' : ''} ${i === 2 ? 'lg:border-l' : ''}`}>
+            <dt className="text-sm text-ink-muted">{label}</dt>
+            <dd className="price mt-2 text-2xl text-ink">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xs text-ink-muted">Excludes cancelled orders.</p>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[1.6fr_1fr]">
+        <section className="panel p-5">
+          <h2 className="text-lg font-semibold">Revenue by day</h2>
+          <div className="mt-4 h-64">
+            {stats && (
+              <Bar
+                data={{ labels: stats.buckets.map((b) => b.label), datasets: [{ data: stats.buckets.map((b) => b.total), backgroundColor: '#25A563', hoverBackgroundColor: '#1C8A52', borderRadius: 4, maxBarThickness: 36 }] }}
+                options={{
+                  responsive: true,
+                  maintainAspectRatio: false,
+                  plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => formatPeso(Number(c.parsed.y)) } } },
+                  scales: {
+                    x: { grid: { display: false }, ticks: { color: '#7A746A', font: { family: 'Instrument Sans' } } },
+                    y: { beginAtZero: true, suggestedMax: 500, border: { display: false }, grid: { color: '#EFE8DB' }, ticks: { precision: 0, color: '#7A746A', callback: (v) => `₱${Number(v).toLocaleString()}` } },
+                  },
+                }}
+              />
+            )}
+          </div>
+        </section>
+
+        <section className="panel p-5">
+          <h2 className="text-lg font-semibold">Order status</h2>
+          <ul className="mt-4 space-y-3">
+            {stats && Object.entries(stats.byStatus).map(([status, n]) => {
+              const total = Object.values(stats.byStatus).reduce((a, b) => a + b, 0) || 1;
+              return (
+                <li key={status}>
+                  <div className="flex items-center justify-between text-sm"><StatusBadge status={status} /><span className="price">{n}</span></div>
+                  <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full bg-ink" style={{ width: `${(n / total) * 100}%` }} /></div>
+                </li>
+              );
+            })}
+          </ul>
+          <Link to="/admin/orders" className="mt-5 inline-block text-sm font-medium underline underline-offset-4">Manage orders</Link>
+        </section>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-        <Card className="bg-white hover:shadow-lg transition-shadow">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">Total Revenue</p>
-                <h3 className="text-2xl font-bold text-gray-900">
-                  ₱{stats.totalRevenue.toLocaleString()}
-                </h3>
-                <p className="text-sm text-green-600 flex items-center mt-1">
-                  <TrendingUp className="w-4 h-4 mr-1" />
-                  +0.0% vs last period
-                </p>
-              </div>
-              <div className="p-3 bg-blue-100 rounded-full">
-                <DollarSign className="w-6 h-6 text-blue-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white hover:shadow-lg transition-shadow">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">Total Orders</p>
-                <h3 className="text-2xl font-bold text-gray-900">
-                  {stats.totalOrders}
-                </h3>
-                <p className="text-sm text-green-600 flex items-center mt-1">
-                  <TrendingUp className="w-4 h-4 mr-1" />
-                  +0.0% vs last period
-                </p>
-              </div>
-              <div className="p-3 bg-pink-100 rounded-full">
-                <ShoppingCart className="w-6 h-6 text-pink-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white hover:shadow-lg transition-shadow">
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-gray-600">New Customers</p>
-                <h3 className="text-2xl font-bold text-gray-900">
-                  {stats.uniqueCustomers}
-                </h3>
-                <p className="text-sm text-green-600 flex items-center mt-1">
-                  <TrendingUp className="w-4 h-4 mr-1" />
-                  +0.0% vs last period
-                </p>
-              </div>
-              <div className="p-3 bg-green-100 rounded-full">
-                <Users className="w-6 h-6 text-green-600" />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
-        <Card className="lg:col-span-2 bg-white">
-          <CardContent className="p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Revenue Trend</h2>
-            <div className="h-[300px]">
-              <Line data={getChartData()} options={chartOptions} />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="bg-white">
-          <CardContent className="p-6">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Order Distribution</h2>
-            <div className="space-y-4">
-              {Object.entries(stats.ordersByStatus).map(([status, count]) => (
-                <div key={status}>
-                  <div className="flex justify-between text-sm mb-1">
-                    <span className="capitalize">{status}</span>
-                    <span>{count} orders</span>
-                  </div>
-                  <div className="w-full bg-gray-200 rounded-full h-2">
-                    <div
-                      className={`h-full rounded-full ${
-                        status === 'delivered' ? 'bg-green-500' :
-                        status === 'processing' ? 'bg-blue-500' :
-                        status === 'pending' ? 'bg-yellow-500' :
-                        'bg-red-500'
-                      }`}
-                      style={{
-                        width: `${(count / stats.totalOrders * 100) || 0}%`
-                      }}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardContent className="p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Top Products</h2>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead>
-                <tr>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Product Name
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Total Sales
-                  </th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                    Revenue
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="bg-white divide-y divide-gray-200">
-                {/* Add your top products data here */}
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <section className="panel p-5">
+          <h2 className="text-lg font-semibold">Best sellers</h2>
+          {stats?.top.length ? (
+            <table className="mt-3 w-full text-sm">
+              <thead><tr className="text-left text-ink-muted"><th className="py-2 font-normal">Item</th><th className="py-2 text-right font-normal">Sold</th><th className="py-2 text-right font-normal">Revenue</th></tr></thead>
+              <tbody className="divide-y divide-line">
+                {stats.top.map((t) => (
+                  <tr key={t.name}><td className="py-2.5">{t.name}</td><td className="price py-2.5 text-right">{t.qty}</td><td className="price py-2.5 text-right">{formatPeso(t.revenue)}</td></tr>
+                ))}
               </tbody>
             </table>
+          ) : <p className="mt-3 text-sm text-ink-muted">No sales in this period yet.</p>}
+        </section>
+
+        <section className="panel p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold">Low stock</h2>
+            <Link to="/admin/inventory" className="text-sm font-medium underline underline-offset-4">Inventory</Link>
           </div>
-        </CardContent>
-      </Card>
+          {lowStock.length ? (
+            <ul className="mt-3 divide-y divide-line text-sm">
+              {lowStock.slice(0, 6).map((p) => (
+                <li key={p.id} className="flex justify-between py-2.5">
+                  <span>{p.name}</span>
+                  <span className={`price ${p.stock ? 'text-amber-700' : 'text-berry-700'}`}>{p.stock ? `${p.stock} left` : 'Sold out'}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="mt-3 text-sm text-ink-muted">Everything is well stocked.</p>}
+        </section>
+      </div>
     </div>
   );
 };

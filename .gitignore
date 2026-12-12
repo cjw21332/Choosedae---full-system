@@ -24,3 +24,8 @@ dist-ssr
 *.sw?
 .env
 .bolt/
+
+.venv/
+__pycache__/
+*.pyc
+backend/.env

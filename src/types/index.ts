@@ -1,3 +1,11 @@
+export interface Address {
+  street: string;
+  barangay?: string;
+  city: string;
+  province: string;
+  zipCode: string;
+}
+
 export interface User {
   id: string;
   firstName: string;
@@ -6,13 +14,7 @@ export interface User {
   phone?: string;
   role: 'user' | 'admin';
   deliveryPreference: 'delivery' | 'pickup';
-  address?: {
-    street: string;
-    city: string;
-    zipCode: string;
-    province: string;
-  };
-  preferredBranch?: string;
+  address?: Address;
   birthday?: string;
   referralCode?: string;
 }
@@ -33,6 +35,8 @@ export interface Product {
   image: string;
   category: string;
   featured: boolean;
+  stock?: number;
+  custom?: boolean;
 }
 
 export interface CartItem {
@@ -41,23 +45,15 @@ export interface CartItem {
   quantity: number;
 }
 
-export interface FeaturedProduct {
-  _id: string;            // ✅ Add this
+export interface Promotion {
+  id: string;
+  code: string;
   title: string;
   description: string;
-  image: string;
-  price: number;
+  discount: number;
+  active: boolean;
+  validUntil: string | null;
+  timesUsed?: number;
 }
 
-export interface Branch {
-  id: string;
-  name: string;
-  address: string;
-  city: string;
-  province: string;
-}
-
-export interface Province {
-  code: string;
-  name: string;
-}
+export const CATEGORIES = ['Sundaes', 'Floats', 'Beverages', 'Snacks', 'Combos'] as const;
